@@ -13,7 +13,9 @@ cd frontend
 npm install
 npm run dev
 ```
-The frontend is a visual prototype with local state only. It does not call the backend, connect to a database, or perform real stock movements.
+Workspace data is still a visual prototype with local state; it does not call the backend, connect to inventory tables, or perform real stock movements. Manager sign-in uses Supabase Auth.
+
+See [`docs/manager-authentication.md`](docs/manager-authentication.md) for the Supabase configuration and first manager account setup.
 
 ## Backend
 The original FastAPI source and tests are under `backend/app` and `backend/tests`. Their contents are preserved. See `backend/README.md` for setup notes.
