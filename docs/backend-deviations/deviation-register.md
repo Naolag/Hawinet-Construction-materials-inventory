@@ -12,8 +12,8 @@ The current FastAPI router exposes products, categories, measurement units, attr
 - All six transaction types, draft/post/void, payments and transaction history.
 - Reports, employees, authentication/permissions and workspace settings.
 
-## Contract mismatch to resolve
+## Variant editing contract
 
-The UI supports editing a product variant, but the inspected variant router exposes create/list/get/delete and no variant PATCH route. Resolve this before API integration.
+ProductVariant currently has no variant-level editable fields, so the API has no variant PATCH route. Variant attribute values are edited through the existing variant-attribute PATCH route. If editable variant fields are added later, define the data model and API contract before exposing a variant PATCH route.
 
 No new backend endpoint should be added until the corresponding business rule and data model are agreed. Record any future deviation here before changing backend code.

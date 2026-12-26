@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,4 +33,12 @@ class CategoryAttribute(Base):
         UUID(as_uuid=True),
         ForeignKey("attributes.attribute_id"),
         nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "category_id",
+            "attribute_id",
+            name="category_attribute_unique",
+        ),
     )

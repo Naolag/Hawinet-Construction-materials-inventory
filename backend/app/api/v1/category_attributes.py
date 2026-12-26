@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -87,6 +88,25 @@ async def add_category_attribute(
 
     except HTTPException:
         await db.rollback()
+        raise
+
+    except IntegrityError as error:
+        await db.rollback()
+        constraint_name = getattr(error.orig, "constraint_name", None)
+        if constraint_name is None:
+            constraint_name = getattr(
+                getattr(error.orig, "diag", None),
+                "constraint_name",
+                None,
+            )
+        if constraint_name in {
+            "category_attribute_unique",
+            "category_attributes_category_attribute_unique",
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Attribute is already assigned to this category",
+            ) from error
         raise
 
     except Exception:

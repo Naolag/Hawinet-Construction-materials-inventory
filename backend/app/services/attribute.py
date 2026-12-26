@@ -56,7 +56,7 @@ class AttributeService:
         if not attribute:
             return None
 
-        if data.name is not None:
+        if "name" in data.model_fields_set and data.name is not None:
             attribute.name = data.name.strip()
 
         return await self.repository.update(

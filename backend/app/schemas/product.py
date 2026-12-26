@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class ProductCreate(BaseModel):
@@ -24,6 +24,12 @@ class ProductUpdate(BaseModel):
     price: Decimal | None = None
     brand: str | None = None
 
+    @model_validator(mode="after")
+    def reject_null_category_id(self):
+        if "category_id" in self.model_fields_set and self.category_id is None:
+            raise ValueError("category_id cannot be null")
+        return self
+
 
 class ProductResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -37,3 +43,4 @@ class ProductResponse(BaseModel):
     quantity: int | None
     price: Decimal | None
     brand: str | None
+    deleted_at: datetime | None

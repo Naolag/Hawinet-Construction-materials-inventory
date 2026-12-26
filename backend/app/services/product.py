@@ -1,5 +1,6 @@
 
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,9 +29,22 @@ class ProductService:
         if not category:
             return "category_not_found"
 
+        name = data.name.strip() if data.name else None
+
+        if name:
+            existing = await self.repository.get_inactive_by_identity(
+                db,
+                data.category_id,
+                name,
+                data.brand,
+            )
+            if existing:
+                existing.is_active = True
+                return await self.repository.update(db, existing)
+
         product = Product(
             category_id=data.category_id,
-            name=data.name.strip() if data.name else None,
+            name=name,
             description=data.description,
             is_active=(
                 data.is_active
@@ -74,7 +88,9 @@ class ProductService:
         if not product:
             return "product_not_found"
 
-        if data.category_id is not None:
+        fields_set = data.model_fields_set
+
+        if "category_id" in fields_set and data.category_id is not None:
             category = await self.category_repository.get_by_id(
                 db,
                 data.category_id,
@@ -85,22 +101,24 @@ class ProductService:
 
             product.category_id = data.category_id
 
-        if data.name is not None:
-            product.name = data.name.strip()
+        if "name" in fields_set:
+            product.name = data.name.strip() if data.name is not None else None
 
-        if data.description is not None:
+        if "description" in fields_set:
             product.description = data.description
 
-        if data.is_active is not None:
+        if "is_active" in fields_set:
+            if data.is_active is not True:
+                product.deleted_at = datetime.now(timezone.utc)
             product.is_active = data.is_active
 
-        if data.quantity is not None:
+        if "quantity" in fields_set:
             product.quantity = data.quantity
 
-        if data.price is not None:
+        if "price" in fields_set:
             product.price = data.price
 
-        if data.brand is not None:
+        if "brand" in fields_set:
             product.brand = data.brand
 
         return await self.repository.update(db, product)
@@ -119,5 +137,6 @@ class ProductService:
             return None
 
         product.is_active = False
+        product.deleted_at = datetime.now(timezone.utc)
 
         return await self.repository.update(db, product)

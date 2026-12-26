@@ -51,13 +51,15 @@ class CategoryService:
         if not category:
             return None
 
-        if data.name is not None:
+        fields_set = data.model_fields_set
+
+        if "name" in fields_set and data.name is not None:
             category.name = data.name.strip()
 
-        if data.description is not None:
+        if "description" in fields_set:
             category.description = data.description
 
-        if data.parent_category_id is not None:
+        if "parent_category_id" in fields_set:
             category.parent_category_id = data.parent_category_id
 
         return await self.repository.update(db, category)

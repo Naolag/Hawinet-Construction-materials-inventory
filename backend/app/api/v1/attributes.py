@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -19,6 +20,23 @@ router = APIRouter(
 
 service = AttributeService()
 
+_ATTRIBUTE_NAME_CONSTRAINTS = {
+    "attributes_name_unique",
+    "attributes_name_case_insensitive_key",
+}
+
+
+def _is_attribute_name_conflict(error: IntegrityError) -> bool:
+    original = error.orig
+    constraint_name = getattr(original, "constraint_name", None)
+    if constraint_name is None:
+        constraint_name = getattr(
+            getattr(original, "diag", None),
+            "constraint_name",
+            None,
+        )
+    return constraint_name in _ATTRIBUTE_NAME_CONSTRAINTS
+
 
 @router.post(
     "",
@@ -33,6 +51,15 @@ async def create_attribute(
         attribute = await service.create(db, data)
         await db.commit()
         return attribute
+
+    except IntegrityError as error:
+        await db.rollback()
+        if _is_attribute_name_conflict(error):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An attribute with this name already exists",
+            ) from error
+        raise
 
     except Exception:
         await db.rollback()
@@ -98,6 +125,15 @@ async def update_attribute(
 
     except HTTPException:
         await db.rollback()
+        raise
+
+    except IntegrityError as error:
+        await db.rollback()
+        if _is_attribute_name_conflict(error):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An attribute with this name already exists",
+            ) from error
         raise
 
     except Exception:
