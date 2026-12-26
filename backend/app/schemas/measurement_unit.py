@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class MeasurementUnitCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     symbol: str = Field(min_length=1, max_length=20)
+    category_id: uuid.UUID | None = None
 
     @field_validator("name", "symbol", mode="before")
     @classmethod
@@ -50,5 +51,17 @@ class MeasurementUnitResponse(BaseModel):
     unit_id: uuid.UUID
     name: str
     symbol: str
+    category_id: uuid.UUID | None
+    created_at: datetime
+    is_active: bool
+
+
+class MeasurementUnitCategoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    category_id: uuid.UUID
+    name: str
+    description: str | None
+    default_unit_id: uuid.UUID
     created_at: datetime
     is_active: bool

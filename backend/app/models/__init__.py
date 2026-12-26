@@ -2,6 +2,7 @@ from app.models.attribute import Attribute
 from app.models.category import Category
 from app.models.category_attribute import CategoryAttribute
 from app.models.measurement_unit import MeasurementUnit
+from app.models.measurement_unit_category import MeasurementUnitCategory
 from app.models.inventory import (
     InventoryItem,
     InventoryItemUnit,

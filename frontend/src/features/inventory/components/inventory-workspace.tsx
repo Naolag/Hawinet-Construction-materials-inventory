@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react"
+import MeasurementUnitsView from "./measurement-units-view";
 type Screen = "Inventory" | "Measurement Units" | "Unit Conversions" | "Reports" | "Categories" | "Settings" | "Employee Management"
 const sampleInventory = [
  {id:"INV-001",name:"Portland Cement",variant:"Dangote · 50kg bag",category:"Cement",qty:128,unit:"bag",min:30,buy:820,sell:900},
@@ -207,6 +208,6 @@ function EmployeeManagementView(){
  {notice&&<div className="im-save-note">{notice}</div>}<p className="im-footer-note">Prototype only · Invitations, authentication and permission enforcement require backend integration.</p>
  {modal&&<Modal title={editing?"Edit Employee":"Add Employee"} onClose={()=>setModal(false)} footer={<><button className="im-btn" onClick={()=>setModal(false)}>Cancel</button><button className="im-btn primary" onClick={save}>{editing?"Save Changes":"Send Invitation"}</button></>}><div className="im-modal-body"><Field label="Employee name" full><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="Full name"/></Field><Field label="Email address" full><input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} placeholder="employee@example.com"/></Field><Field label="Phone (optional)"><input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} placeholder="+251..."/></Field><Field label="Role"><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}><option>Staff</option><option>Inventory Manager</option><option>Administrator</option></select></Field>{error&&<div className="im-field full"><span style={{color:"#1E293B",fontSize:10}}>{error}</span></div>}<div className="im-field full"><p className="im-callout">{editing?"Role and contact details are editable in this prototype.":"The employee will appear as Invited in this prototype. No real invitation email or user account is created."}</p></div></div></Modal>}
  </>}
-function InventoryWorkspace({initialScreen="Inventory",accent="#2563EB"}:{initialScreen?:Screen;accent?:string}){const screen=initialScreen;return <div className="im-root"><style>{css}</style>{screen==="Inventory"?<InventoryView/>:screen==="Measurement Units"?<UnitsView/>:screen==="Unit Conversions"?<ConversionsView/>:screen==="Reports"?<ReportsView/>:screen==="Categories"?<CategoriesView/>:screen==="Settings"?<SettingsView/>:<EmployeeManagementView/>}</div>}
+function InventoryWorkspace({initialScreen="Inventory",accent="#2563EB"}:{initialScreen?:Screen;accent?:string}){const screen=initialScreen;return <div className="im-root"><style>{css}</style>{screen==="Inventory"?<InventoryView/>:screen==="Measurement Units"?<MeasurementUnitsView/>:screen==="Unit Conversions"?<ConversionsView/>:screen==="Reports"?<ReportsView/>:screen==="Categories"?<CategoriesView/>:screen==="Settings"?<SettingsView/>:<EmployeeManagementView/>}</div>}
 
 export default InventoryWorkspace
