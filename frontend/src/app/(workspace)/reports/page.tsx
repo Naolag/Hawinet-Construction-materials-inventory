@@ -1,1 +1,6 @@
-import ReportsWorkspace from "@/features/reports/components/reports-workspace";export default function Page(){return <ReportsWorkspace/>}
+import LiveBusinessOverview from "@/features/reports/components/live-business-overview";
+
+export default function Page() {
+  return <LiveBusinessOverview report />;
+}
+

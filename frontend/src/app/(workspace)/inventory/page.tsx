@@ -1,1 +1,6 @@
-import InventoryWorkspace from "@/features/inventory/components/inventory-workspace";export default function Page(){return <InventoryWorkspace initialScreen="Inventory"/>}
+import InventoryLivePage from "@/features/inventory/components/inventory-live-page";
+
+export default function Page() {
+  return <InventoryLivePage />;
+}
+

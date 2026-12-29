@@ -1,1 +1,6 @@
-import UnitConversionsPage from"@/features/unit-conversions/components/unit-conversions-page";export default function Page(){return <UnitConversionsPage/>}
+import UnitConversionsLivePage from "@/features/unit-conversions/components/unit-conversions-live-page";
+
+export default function Page() {
+  return <UnitConversionsLivePage />;
+}
+

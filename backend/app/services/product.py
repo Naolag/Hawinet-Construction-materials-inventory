@@ -61,8 +61,10 @@ class ProductService:
     async def get_all(
         self,
         db: AsyncSession,
+        *,
+        include_inactive: bool = False,
     ) -> list[Product]:
-        return await self.repository.get_all(db)
+        return await self.repository.get_all(db, include_inactive=include_inactive)
 
     async def get_by_id(
         self,
@@ -140,3 +142,4 @@ class ProductService:
         product.deleted_at = datetime.now(timezone.utc)
 
         return await self.repository.update(db, product)
+
