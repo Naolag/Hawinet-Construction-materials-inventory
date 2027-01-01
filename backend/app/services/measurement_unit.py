@@ -1,7 +1,5 @@
 import uuid
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.measurement_unit import MeasurementUnit
 from app.repositories.measurement_unit import MeasurementUnitRepository
 from app.repositories.measurement_unit_category import MeasurementUnitCategoryRepository
@@ -9,10 +7,12 @@ from app.schemas.measurement_unit import (
     MeasurementUnitCreate,
     MeasurementUnitUpdate,
 )
+from app.services.catalog_guard import reject_if
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class MeasurementUnitService:
-
     def __init__(self):
         self.repository = MeasurementUnitRepository()
         self.category_repository = MeasurementUnitCategoryRepository()
@@ -22,9 +22,12 @@ class MeasurementUnitService:
         db: AsyncSession,
         data: MeasurementUnitCreate,
     ) -> MeasurementUnit | str:
-        if data.category_id is not None and await self.category_repository.get_active_by_id(
-            db, data.category_id
-        ) is None:
+        if data.category_id is None:
+            raise HTTPException(422, "Choose a measurement category")
+        if (
+            await self.category_repository.get_active_by_id(db, data.category_id)
+            is None
+        ):
             return "category_not_found"
 
         existing = await self.repository.find_conflict(
@@ -93,4 +96,11 @@ class MeasurementUnitService:
         unit = await self.repository.get_by_id(db, unit_id)
         if not unit:
             return None
+        await reject_if(
+            db,
+            """select exists(select from measurement_unit_categories where default_unit_id=:id)
+            or exists(select from inventory_item_units where unit_id=:id and is_active)""",
+            "This unit is a category default or has active inventory mappings.",
+            id=unit_id,
+        )
         return await self.repository.deactivate(db, unit)

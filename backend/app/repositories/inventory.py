@@ -28,7 +28,7 @@ class InventoryRepository:
         if active_only:
             query = query.where(InventoryItem.is_active.is_(True))
         if for_update:
-            query = query.with_for_update()
+            query = query.with_for_update(key_share=True)
         result = await db.execute(query)
         return result.scalar_one_or_none()
 
@@ -60,7 +60,7 @@ class InventoryRepository:
         if active_only:
             query = query.where(InventoryItemUnit.is_active.is_(True))
         if for_update:
-            query = query.with_for_update()
+            query = query.with_for_update(key_share=True)
         result = await db.execute(query)
         return result.scalar_one_or_none()
 
@@ -104,7 +104,7 @@ class InventoryRepository:
             InventoryTransaction.inventory_transaction_id == inventory_transaction_id
         )
         if for_update:
-            query = query.with_for_update()
+            query = query.with_for_update(key_share=True)
         result = await db.execute(query)
         return result.scalar_one_or_none()
 
@@ -115,9 +115,11 @@ class InventoryRepository:
         transaction_type: str | None = None,
         status: str | None = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> list[InventoryTransaction]:
         query = select(InventoryTransaction).order_by(
-            InventoryTransaction.created_at.desc()
+            InventoryTransaction.created_at.desc(),
+            InventoryTransaction.inventory_transaction_id.desc(),
         )
         if transaction_type:
             query = query.where(
@@ -125,7 +127,7 @@ class InventoryRepository:
             )
         if status:
             query = query.where(InventoryTransaction.status == status)
-        result = await db.execute(query.limit(limit))
+        result = await db.execute(query.offset(offset).limit(limit))
         return list(result.scalars().all())
 
     async def get_transaction_items(

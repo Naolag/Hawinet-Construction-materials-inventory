@@ -1,14 +1,13 @@
 import uuid
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.product_variant import ProductVariant
 from app.repositories.product import ProductRepository
 from app.repositories.variant import VariantRepository
+from app.services.catalog_guard import reject_if
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class VariantService:
-
     def __init__(self):
         self.repository = VariantRepository()
         self.product_repository = ProductRepository()
@@ -28,6 +27,12 @@ class VariantService:
         if product.is_active is not True:
             return "product_inactive"
 
+        await reject_if(
+            db,
+            "select exists(select from inventory_items where product_id=:id)",
+            "This product already holds base inventory. Use a separate product for variants.",
+            id=product_id,
+        )
         variant = ProductVariant(
             product_id=product_id,
         )
@@ -61,7 +66,7 @@ class VariantService:
         product_id: uuid.UUID,
         variant_id: uuid.UUID,
     ):
-        
+
         product = await self.product_repository.get_by_id(
             db,
             product_id,

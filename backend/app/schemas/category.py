@@ -1,17 +1,20 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class CategoryCreate(BaseModel):
-    name: str
+    name: NonBlank
     description: str | None = None
     parent_category_id: uuid.UUID | None = None
 
 
 class CategoryUpdate(BaseModel):
-    name: str | None = None
+    name: NonBlank | None = None
     description: str | None = None
     parent_category_id: uuid.UUID | None = None
 

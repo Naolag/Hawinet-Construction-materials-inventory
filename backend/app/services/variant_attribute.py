@@ -1,23 +1,20 @@
 import uuid
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.variant_attribute import VariantAttribute
 from app.repositories.category_attribute import CategoryAttributeRepository
 from app.repositories.product import ProductRepository
 from app.repositories.variant import VariantRepository
 from app.repositories.variant_attribute import VariantAttributeRepository
+from app.services.catalog_guard import protect_history, validate_variant
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class VariantAttributeService:
-
     def __init__(self):
         self.repository = VariantAttributeRepository()
         self.variant_repository = VariantRepository()
         self.product_repository = ProductRepository()
-        self.category_attribute_repository = (
-            CategoryAttributeRepository()
-        )
+        self.category_attribute_repository = CategoryAttributeRepository()
 
     async def create(
         self,
@@ -25,6 +22,8 @@ class VariantAttributeService:
         variant_id: uuid.UUID,
         attribute_id: uuid.UUID,
         value: str,
+        *,
+        aggregate=False,
     ):
         variant = await self.variant_repository.get_by_id(
             db,
@@ -51,12 +50,10 @@ class VariantAttributeService:
         if not allowed:
             return "attribute_not_allowed"
 
-        existing = (
-            await self.repository.get_by_variant_and_attribute(
-                db,
-                variant_id,
-                attribute_id,
-            )
+        existing = await self.repository.get_by_variant_and_attribute(
+            db,
+            variant_id,
+            attribute_id,
         )
 
         if existing:
@@ -69,10 +66,11 @@ class VariantAttributeService:
             is_universal=False,
         )
 
-        return await self.repository.create(
-            db,
-            variant_attribute,
-        )
+        await protect_history(db, variant_id)
+        result = await self.repository.create(db, variant_attribute)
+        if not aggregate:
+            await validate_variant(db, variant_id)
+        return result
 
     async def get_all(
         self,
@@ -134,7 +132,9 @@ class VariantAttributeService:
         if variant_attribute.variant != variant_id:
             return "variant_attribute_not_found"
 
+        await protect_history(db, variant_id)
         variant_attribute.value = value.strip()
+        await validate_variant(db, variant_id)
 
         await db.flush()
         await db.refresh(variant_attribute)
@@ -174,9 +174,10 @@ class VariantAttributeService:
         if variant_attribute.variant != variant_id:
             return None
 
+        await protect_history(db, variant_id)
         await self.repository.delete(
             db,
             variant_attribute,
         )
-
+        await validate_variant(db, variant_id)
         return variant_attribute

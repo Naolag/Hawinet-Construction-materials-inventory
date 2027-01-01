@@ -1,14 +1,12 @@
-
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.product import Product
 
 
 class ProductRepository:
-
     async def create(
         self,
         db: AsyncSession,
@@ -32,28 +30,6 @@ class ProductRepository:
         )
         return result.scalar_one_or_none()
 
-    async def get_inactive_by_identity(
-        self,
-        db: AsyncSession,
-        category_id: uuid.UUID,
-        name: str,
-        brand: str | None,
-    ) -> Product | None:
-        result = await db.execute(
-            select(Product)
-            .where(
-                Product.category_id == category_id,
-                Product.is_active.is_(False),
-                Product.name.is_not(None),
-                func.lower(func.trim(Product.name)) == name.strip().lower(),
-                func.lower(func.trim(func.coalesce(Product.brand, "")))
-                == (brand or "").strip().lower(),
-            )
-            .order_by(Product.created_at.desc())
-            .limit(1)
-        )
-        return result.scalar_one_or_none()
-
     async def get_all(
         self,
         db: AsyncSession,
@@ -74,4 +50,3 @@ class ProductRepository:
         await db.flush()
         await db.refresh(product)
         return product
-

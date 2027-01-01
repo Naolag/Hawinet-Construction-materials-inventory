@@ -5,10 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.schemas.product_variant import (
+    ProductVariantCreate,
     ProductVariantResponse,
 )
+from app.services.catalog_guard import validate_variant
 from app.services.variant import VariantService
-
+from app.services.variant_attribute import VariantAttributeService
 
 router = APIRouter(
     prefix="/products",
@@ -24,6 +26,7 @@ service = VariantService()
     status_code=status.HTTP_201_CREATED,
 )
 async def create_variant(
+    data: ProductVariantCreate,
     product_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
@@ -39,8 +42,21 @@ async def create_variant(
                 detail="Product not found",
             )
 
+        attributes = VariantAttributeService()
+        for entry in data.attributes:
+            result = await attributes.create(
+                db,
+                variant.product_variant_id,
+                entry.attribute_id,
+                entry.value,
+                aggregate=True,
+            )
+            if isinstance(result, str):
+                raise HTTPException(
+                    409, "Check category assignments and duplicate attributes."
+                )
+        await validate_variant(db, variant.product_variant_id)
         await db.commit()
-
         return variant
 
     except HTTPException:
@@ -74,7 +90,7 @@ async def get_product_variants(
         raise HTTPException(
             status_code=409,
             detail="Cannot create a variant for an inactive product",
-    )
+        )
 
     return variants
 

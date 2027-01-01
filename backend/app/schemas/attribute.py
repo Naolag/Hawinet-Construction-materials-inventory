@@ -1,15 +1,18 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class AttributeCreate(BaseModel):
-    name: str
+    name: NonBlank
 
 
 class AttributeUpdate(BaseModel):
-    name: str | None = None
+    name: NonBlank | None = None
 
     @model_validator(mode="after")
     def reject_null_name(self):

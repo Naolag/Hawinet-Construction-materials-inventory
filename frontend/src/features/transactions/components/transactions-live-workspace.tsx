@@ -1,20 +1,79 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { backendApi } from "@/lib/supabase/backend-api";
+import { backendApi, submitOnce } from "@/lib/supabase/backend-api";
 
 type TxType = "RECEIPT" | "SALE" | "CUSTOMER_RETURN" | "SUPPLIER_RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT";
-type TxLine = { transaction_item_id: string; inventory_item_id: string; unit_id: string; quantity: string; unit_price: string | null; original_transaction_item_id: string | null };
+type TxLine = {
+  returnable_stock: string | null;
+  transaction_item_id: string;
+  inventory_item_id: string;
+  unit_id: string;
+  quantity: string;
+  unit_price: string | null;
+  original_transaction_item_id: string | null;
+};
 type Payment = { payment_id: string; amount: string; payment_method: string | null; payment_date: string };
-type Transaction = { inventory_transaction_id: string; transaction_type: TxType; transaction_date: string; reference_number: string | null; notes: string | null; status: "DRAFT" | "POSTED" | "VOID"; items: TxLine[]; payments: Payment[]; total: string | null; paid_total: string; balance_due: string | null };
+type Transaction = {
+  inventory_transaction_id: string;
+  transaction_type: TxType;
+  transaction_date: string;
+  reference_number: string | null;
+  notes: string | null;
+  status: "DRAFT" | "POSTED" | "VOID";
+  items: TxLine[];
+  payments: Payment[];
+  total: string | null;
+  paid_total: string;
+  credit_total: string;
+  refund_due: string;
+  balance_due: string | null;
+};
 type Product = { product_id: string; name: string | null };
-type Variant = { product_variant_id: string; product_id: string };
+type Variant = { product_variant_id: string; product_id: string; label: string | null };
 type Unit = { unit_id: string; name: string; symbol: string };
-type ItemUnit = { inventory_item_unit_id: string; unit_id: string; can_purchase: boolean; can_sell: boolean; is_active: boolean; selling_price: string | null };
-type InventoryItem = { inventory_item_id: string; product_id: string | null; product_variant_id: string | null; is_active: boolean; current_stock: string; units: ItemUnit[] };
-type LineForm = { inventory_item_id: string; unit_id: string; quantity: string; unit_price: string; original_transaction_item_id: string };
-const types: Array<{ value: TxType; label: string }> = [{ value: "RECEIPT", label: "Stock receipt" }, { value: "SALE", label: "Sale" }, { value: "CUSTOMER_RETURN", label: "Customer return" }, { value: "SUPPLIER_RETURN", label: "Supplier return" }, { value: "ADJUSTMENT_IN", label: "Stock increase" }, { value: "ADJUSTMENT_OUT", label: "Stock decrease" }];
-const field: React.CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", padding: "9px 11px", border: "1px solid #cbd5e1", borderRadius: 8, marginTop: 6, font: "inherit" };
+type ItemUnit = {
+  inventory_item_unit_id: string;
+  unit_id: string;
+  can_purchase: boolean;
+  can_sell: boolean;
+  is_active: boolean;
+  selling_price: string | null;
+};
+type InventoryItem = {
+  stock_unit_id: string;
+  inventory_item_id: string;
+  product_id: string | null;
+  product_variant_id: string | null;
+  is_active: boolean;
+  current_stock: string;
+  units: ItemUnit[];
+};
+type LineForm = {
+  inventory_item_id: string;
+  unit_id: string;
+  quantity: string;
+  unit_price: string;
+  original_transaction_item_id: string;
+};
+const types: Array<{ value: TxType; label: string }> = [
+  { value: "RECEIPT", label: "Stock receipt" },
+  { value: "SALE", label: "Sale" },
+  { value: "CUSTOMER_RETURN", label: "Customer return" },
+  { value: "SUPPLIER_RETURN", label: "Supplier return" },
+  { value: "ADJUSTMENT_IN", label: "Stock increase" },
+  { value: "ADJUSTMENT_OUT", label: "Stock decrease" },
+];
+const field: React.CSSProperties = {
+  display: "block",
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "9px 11px",
+  border: "1px solid #cbd5e1",
+  borderRadius: 8,
+  marginTop: 6,
+  font: "inherit",
+};
 
 export default function TransactionsLiveWorkspace() {
   const [rows, setRows] = useState<Transaction[]>([]);
@@ -29,80 +88,570 @@ export default function TransactionsLiveWorkspace() {
   const [type, setType] = useState<TxType>("RECEIPT");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<LineForm[]>([{ inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" }]);
+  const [lines, setLines] = useState<LineForm[]>([
+    { inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" },
+  ]);
   const [payment, setPayment] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("Cash");
+  const [editing, setEditing] = useState("");
+  const isReturn = type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN";
   const [draftOpen, setDraftOpen] = useState(false);
 
+  async function history() {
+    const documents: Transaction[] = [];
+    for (let offset = 0; ; offset += 100) {
+      const batch = await backendApi<Transaction[]>("/inventory/transactions?limit=100&offset=" + offset);
+      documents.push(...batch);
+      if (batch.length < 100)
+        return Array.from(new Map(documents.map((row) => [row.inventory_transaction_id, row])).values());
+    }
+  }
   const load = useCallback(async () => {
-    setLoading(true); setError("");
+    setLoading(true);
+    setError("");
     try {
       const [txRows, inventoryRows, productRows, unitRows] = await Promise.all([
-        backendApi<Transaction[]>("/inventory/transactions"), backendApi<InventoryItem[]>("/inventory/items"),
-        backendApi<Product[]>("/products"), backendApi<Unit[]>("/measurement-units"),
+        history(),
+        backendApi<InventoryItem[]>("/inventory/items"),
+        backendApi<Product[]>("/products"),
+        backendApi<Unit[]>("/measurement-units"),
       ]);
-      const variantRows = (await Promise.all(productRows.map((product) => backendApi<Variant[]>(`/products/${product.product_id}/variants`).catch(() => [])))).flat();
-      setRows(txRows); setItems(inventoryRows); setProducts(productRows); setUnits(unitRows); setVariants(variantRows);
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not load transaction data."); }
-    finally { setLoading(false); }
+      const variantRows = await backendApi<Variant[]>("/inventory/variant-labels");
+      setRows(txRows);
+      setItems(inventoryRows);
+      setProducts(productRows);
+      setUnits(unitRows);
+      setVariants(variantRows);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load transaction data.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  const productById = useMemo(() => new Map(products.map((product) => [product.product_id, product.name ?? "Product"])), [products]);
-  const unitById = useMemo(() => new Map(units.map((unit) => [unit.unit_id, `${unit.name} (${unit.symbol})`])), [units]);
+  const productById = useMemo(
+    () => new Map(products.map((product) => [product.product_id, product.name ?? "Product"])),
+    [products],
+  );
+  const unitById = useMemo(
+    () => new Map(units.map((unit) => [unit.unit_id, `${unit.name} (${unit.symbol})`])),
+    [units],
+  );
   const itemName = (item: InventoryItem) => {
-    const productId = item.product_id ?? variants.find((variant) => variant.product_variant_id === item.product_variant_id)?.product_id;
-    return `${productById.get(productId ?? "") ?? "Product"}${item.product_variant_id ? ` · variant ${item.product_variant_id.slice(0, 8)}` : ""}`;
+    const productId =
+      item.product_id ??
+      variants.find((variant) => variant.product_variant_id === item.product_variant_id)?.product_id;
+    return `${productById.get(productId ?? "") ?? "Product"}${item.product_variant_id ? ` · ${variants.find((v) => v.product_variant_id === item.product_variant_id)?.label ?? item.product_variant_id.slice(0, 8)}` : ""}`;
   };
-  const origins = rows.filter((row) => row.status === "POSTED" && ((type === "CUSTOMER_RETURN" && row.transaction_type === "SALE") || (type === "SUPPLIER_RETURN" && row.transaction_type === "RECEIPT")));
-  const filtered = rows.filter((row) => `${row.inventory_transaction_id} ${row.reference_number ?? ""} ${types.find((item) => item.value === row.transaction_type)?.label}`.toLowerCase().includes(query.toLowerCase()));
+  const origins = rows.filter(
+    (row) =>
+      row.status === "POSTED" &&
+      ((type === "CUSTOMER_RETURN" && row.transaction_type === "SALE") ||
+        (type === "SUPPLIER_RETURN" && row.transaction_type === "RECEIPT")),
+  );
+  const filtered = rows.filter((row) =>
+    `${row.inventory_transaction_id} ${row.reference_number ?? ""} ${types.find((item) => item.value === row.transaction_type)?.label}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
 
-  function updateLine(index: number, patch: Partial<LineForm>) { setLines((current) => current.map((line, idx) => idx === index ? { ...line, ...patch } : line)); }
-  function openNew() { setType("RECEIPT"); setReference(""); setNotes(""); setPayment(""); setLines([{ inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" }]); setError(""); setDraftOpen(true); }
-  async function create(post: boolean) {
-    if (!lines.length || lines.some((line) => !line.inventory_item_id || !line.unit_id || !line.quantity || Number(line.quantity) <= 0 || ((type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN") && !line.original_transaction_item_id))) { setError("Complete each item line. Return lines also need an original posted item."); return; }
-    setBusy(true); setError("");
+  function updateLine(index: number, patch: Partial<LineForm>) {
+    setLines((current) => current.map((line, idx) => (idx === index ? { ...line, ...patch } : line)));
+  }
+  function editDraft(row: Transaction) {
+    setEditing(row.inventory_transaction_id);
+    setType(row.transaction_type);
+    setReference(row.reference_number ?? "");
+    setNotes(row.notes ?? "");
+    setLines(
+      row.items.map((line) => ({
+        inventory_item_id: line.inventory_item_id,
+        unit_id: line.unit_id,
+        quantity: line.quantity,
+        unit_price: line.unit_price ?? "",
+        original_transaction_item_id: line.original_transaction_item_id ?? "",
+      })),
+    );
+    setPayment("");
+    setError("");
+    setDraftOpen(true);
+  }
+  async function cancelDraft(id: string) {
+    if (!window.confirm("Cancel this draft? No stock will move.")) return;
+    setBusy(true);
     try {
-      const created = await backendApi<Transaction>("/inventory/transactions", { method: "POST", body: JSON.stringify({ transaction_type: type, reference_number: reference.trim() || null, notes: notes.trim() || null, items: lines.map((line) => ({ inventory_item_id: line.inventory_item_id, unit_id: line.unit_id, quantity: Number(line.quantity), unit_price: line.unit_price ? Number(line.unit_price) : null, original_transaction_item_id: type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN" ? line.original_transaction_item_id : null })) }) });
-      if (post) {
-        await backendApi<Transaction>(`/inventory/transactions/${created.inventory_transaction_id}/post`, { method: "POST" });
-        if (type === "SALE" && Number(payment) > 0) await backendApi(`/inventory/transactions/${created.inventory_transaction_id}/payments`, { method: "POST", body: JSON.stringify({ amount: Number(payment), payment_method: paymentMethod }) });
+      await backendApi("/inventory/transactions/" + id, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel draft.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openNew() {
+    setEditing("");
+    setType("RECEIPT");
+    setReference("");
+    setNotes("");
+    setPayment("");
+    setLines([
+      { inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" },
+    ]);
+    setError("");
+    setDraftOpen(true);
+  }
+  async function create(post: boolean) {
+    if (type.startsWith("ADJUSTMENT_") && !notes.trim()) {
+      setError("Explain the adjustment in Notes.");
+      return;
+    }
+    if (!post && type === "SALE" && Number(payment) > 0) {
+      setError("Remove the payment to save a draft, or post the sale with payment.");
+      return;
+    }
+    if (
+      !lines.length ||
+      lines.some(
+        (line) =>
+          !line.inventory_item_id ||
+          !line.unit_id ||
+          !line.quantity ||
+          Number(line.quantity) <= 0 ||
+          ((type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN") && !line.original_transaction_item_id),
+      )
+    ) {
+      setError("Complete each item line. Return lines also need an original posted item.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const body = {
+        reference_number: reference.trim() || null,
+        notes: notes.trim() || null,
+        items: lines.map((line) => ({
+          inventory_item_id: line.inventory_item_id,
+          unit_id: line.unit_id,
+          quantity: line.quantity,
+          unit_price: isReturn ? null : line.unit_price || null,
+          original_transaction_item_id: isReturn ? line.original_transaction_item_id : null,
+        })),
+      };
+      if (editing) {
+        await backendApi("/inventory/transactions/" + editing, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+      } else {
+        await submitOnce("/inventory/submit", {
+          ...body,
+          transaction_type: type,
+          post,
+          initial_payment:
+            post && type === "SALE" && payment && Number(payment) !== 0
+              ? { amount: payment, payment_method: paymentMethod }
+              : null,
+        });
       }
-      setDraftOpen(false); await load();
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not save transaction."); }
-    finally { setBusy(false); }
+      setDraftOpen(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save transaction.");
+    } finally {
+      setBusy(false);
+    }
   }
   async function postDraft(id: string) {
-    setBusy(true); setError("");
-    try { await backendApi(`/inventory/transactions/${id}/post`, { method: "POST" }); await load(); }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not post transaction."); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError("");
+    try {
+      await backendApi(`/inventory/transactions/${id}/post`, { method: "POST" });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not post transaction.");
+    } finally {
+      setBusy(false);
+    }
   }
   async function addPayment(row: Transaction) {
     const balance = Number(row.balance_due ?? 0);
     const amount = window.prompt(`Payment amount (balance due: ${balance.toFixed(2)})`);
     if (amount === null) return;
-    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0 || Number(amount) > balance) { setError("Enter an amount within the outstanding balance."); return; }
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0 || Number(amount) > balance) {
+      setError("Enter an amount within the outstanding balance.");
+      return;
+    }
     const method = window.prompt("Payment method", "Cash");
     if (method === null) return;
-    setBusy(true); setError("");
-    try { await backendApi(`/inventory/transactions/${row.inventory_transaction_id}/payments`, { method: "POST", body: JSON.stringify({ amount: Number(amount), payment_method: method }) }); await load(); }
-    catch (err) { setError(err instanceof Error ? err.message : "Could not add payment."); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError("");
+    try {
+      await submitOnce(`/inventory/transactions/${row.inventory_transaction_id}/payments`, {
+        amount: amount.trim(),
+        payment_method: method,
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add payment.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return <main style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
-    <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 18 }}><div><h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Transactions</h1><p style={{ color: "#64748b" }}>Drafts and posted stock changes are saved by the backend.</p></div><button onClick={openNew}>New Transaction</button></header>
-    {error && <p role="alert" style={{ color: "#991b1b", background: "#fef2f2", padding: 12 }}>{error}</p>}
-    <input style={{ ...field, maxWidth: 420, margin: "0 0 14px" }} placeholder="Search transactions" value={query} onChange={(event) => setQuery(event.target.value)} />
-    <section style={{ border: "1px solid #e2e8f0", borderRadius: 12, background: "white", overflow: "auto" }}>{loading ? <p style={{ padding: 18 }}>Loading transactions…</p> : <table style={{ width: "100%", minWidth: 850, borderCollapse: "collapse" }}><thead><tr>{["Date", "Type", "Reference", "Items", "Total", "Paid", "Balance", "Status", "Actions"].map((label) => <th key={label} style={{ padding: 12, textAlign: "left", borderBottom: "1px solid #e2e8f0" }}>{label}</th>)}</tr></thead><tbody>{filtered.map((row) => <tr key={row.inventory_transaction_id}><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{new Date(row.transaction_date).toLocaleDateString()}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{types.find((item) => item.value === row.transaction_type)?.label}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.reference_number ?? "—"}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.items.length}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.total ?? "—"}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.paid_total}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.balance_due ?? "—"}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.status}</td><td style={{ padding: 12, borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>{row.status === "DRAFT" && <button disabled={busy} onClick={() => void postDraft(row.inventory_transaction_id)}>Post</button>}{row.status === "POSTED" && row.transaction_type === "SALE" && Number(row.balance_due) > 0 && <button disabled={busy} onClick={() => void addPayment(row)}>Add payment</button>}</td></tr>)}</tbody></table>}</section>
-    <p style={{ color: "#64748b", fontSize: 12 }}>Posted transactions cannot be voided in this app because the backend has no authorized stock reversal operation.</p>
-    {draftOpen && <div role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraftOpen(false); }} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "#0f172a66", display: "grid", placeItems: "center", padding: 14 }}><section role="dialog" aria-modal="true" style={{ width: "min(850px, 100%)", maxHeight: "92vh", overflow: "auto", background: "white", borderRadius: 12, padding: 20 }}>
-      <h2>New Transaction</h2><label>Type<select style={field} value={type} onChange={(event) => setType(event.target.value as TxType)}>{types.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label><label>Reference number<input style={field} value={reference} onChange={(event) => setReference(event.target.value)} /></label><label>Notes<textarea style={field} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
-      {lines.map((line, index) => { const inventoryItem = items.find((item) => item.inventory_item_id === line.inventory_item_id); const validUnits = inventoryItem?.units.filter((unit) => unit.is_active && (type === "RECEIPT" || type === "SUPPLIER_RETURN" || type === "ADJUSTMENT_IN" ? unit.can_purchase : unit.can_sell)) ?? []; const originLines = origins.flatMap((origin) => origin.items.map((original) => ({ original, origin }))).filter(({ original }) => original.inventory_item_id === line.inventory_item_id); return <fieldset key={index} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 12, marginTop: 14 }}><legend>Item {index + 1}</legend><label>Inventory item<select style={field} value={line.inventory_item_id} onChange={(event) => updateLine(index, { inventory_item_id: event.target.value, unit_id: "", original_transaction_item_id: "" })}><option value="">Choose inventory item</option>{items.filter((item) => item.is_active).map((item) => <option key={item.inventory_item_id} value={item.inventory_item_id}>{itemName(item)} · stock {item.current_stock}</option>)}</select></label><label>Unit<select style={field} value={line.unit_id} onChange={(event) => updateLine(index, { unit_id: event.target.value })}><option value="">Choose configured unit</option>{validUnits.map((unit) => <option key={unit.unit_id} value={unit.unit_id}>{unitById.get(unit.unit_id) ?? unit.unit_id}</option>)}</select></label><label>Quantity<input style={field} type="number" min="0.001" step="any" value={line.quantity} onChange={(event) => updateLine(index, { quantity: event.target.value })} /></label><label>Unit price<input style={field} type="number" min="0" step="any" value={line.unit_price} onChange={(event) => updateLine(index, { unit_price: event.target.value })} /></label>{(type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN") && <label>Original posted item<select style={field} value={line.original_transaction_item_id} onChange={(event) => updateLine(index, { original_transaction_item_id: event.target.value })}><option value="">Select original item</option>{originLines.map(({ original, origin }) => <option key={original.transaction_item_id} value={original.transaction_item_id}>{origin.inventory_transaction_id.slice(0, 8)} · qty {original.quantity}</option>)}</select></label>}<button onClick={() => setLines((current) => current.length === 1 ? current : current.filter((_, idx) => idx !== index))}>Remove line</button></fieldset>; })}
-      <button style={{ marginTop: 12 }} onClick={() => setLines((current) => [...current, { inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" }])}>Add item</button>{type === "SALE" && <><label>Payment amount after posting<input style={field} type="number" min="0" value={payment} onChange={(event) => setPayment(event.target.value)} /></label><label>Payment method<select style={field} value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option>Cash</option><option>Bank transfer</option><option>Mobile money</option><option>Other</option></select></label></>}
-      <div style={{ display: "flex", justifyContent: "end", gap: 8, marginTop: 18 }}><button onClick={() => setDraftOpen(false)}>Cancel</button><button disabled={busy} onClick={() => void create(false)}>Save Draft</button><button disabled={busy} onClick={() => void create(true)}>{busy ? "Saving…" : "Post Transaction"}</button></div>
-    </section></div>}
-  </main>;
+  return (
+    <main style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
+      <header
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+          marginBottom: 18,
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Transactions</h1>
+          <p style={{ color: "#64748b" }}>Drafts and posted stock changes are saved by the backend.</p>
+        </div>
+        <button onClick={openNew}>New Transaction</button>
+      </header>
+      {error && (
+        <p role="alert" style={{ color: "#991b1b", background: "#fef2f2", padding: 12 }}>
+          {error}
+        </p>
+      )}
+      <input
+        style={{ ...field, maxWidth: 420, margin: "0 0 14px" }}
+        placeholder="Search transactions"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <section
+        style={{ border: "1px solid #e2e8f0", borderRadius: 12, background: "white", overflow: "auto" }}
+      >
+        {loading ? (
+          <p style={{ padding: 18 }}>Loading transactions…</p>
+        ) : (
+          <table style={{ width: "100%", minWidth: 850, borderCollapse: "collapse" }}>
+            <thead>
+              <tr>
+                {["Date", "Type", "Reference", "Items", "Total", "Paid", "Balance", "Status", "Actions"].map(
+                  (label) => (
+                    <th
+                      key={label}
+                      style={{ padding: 12, textAlign: "left", borderBottom: "1px solid #e2e8f0" }}
+                    >
+                      {label}
+                    </th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((row) => (
+                <tr key={row.inventory_transaction_id}>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
+                    {new Date(row.transaction_date).toLocaleDateString(undefined, {
+                      timeZone: "Africa/Addis_Ababa",
+                    })}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
+                    {types.find((item) => item.value === row.transaction_type)?.label}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
+                    {row.reference_number ?? row.inventory_transaction_id.slice(0, 8)}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.items.length}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
+                    {row.total ?? "—"}
+                    {Number(row.credit_total) > 0 && <small> · Credit {row.credit_total}</small>}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{row.paid_total}</td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
+                    {Number(row.refund_due) > 0 ? `Refund due ${row.refund_due}` : (row.balance_due ?? "—")}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
+                    {row.status === "VOID" ? "Cancelled" : row.status}
+                  </td>
+                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>
+                    {row.status === "DRAFT" && (
+                      <>
+                        <button disabled={busy} onClick={() => editDraft(row)}>
+                          Edit
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() => void cancelDraft(row.inventory_transaction_id)}
+                        >
+                          Cancel draft
+                        </button>
+                        <button disabled={busy} onClick={() => void postDraft(row.inventory_transaction_id)}>
+                          Post
+                        </button>
+                      </>
+                    )}
+                    {row.status === "POSTED" &&
+                      row.transaction_type === "SALE" &&
+                      Number(row.balance_due) > 0 && (
+                        <button disabled={busy} onClick={() => void addPayment(row)}>
+                          Add payment
+                        </button>
+                      )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <p style={{ color: "#64748b", fontSize: 12 }}>
+        Posted transactions cannot be voided in this app because the backend has no authorized stock reversal
+        operation.
+      </p>
+      {draftOpen && (
+        <div
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setDraftOpen(false);
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            background: "#0f172a66",
+            display: "grid",
+            placeItems: "center",
+            padding: 14,
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            style={{
+              width: "min(850px, 100%)",
+              maxHeight: "92vh",
+              overflow: "auto",
+              background: "white",
+              borderRadius: 12,
+              padding: 20,
+            }}
+          >
+            <h2>{editing ? "Edit draft" : "New transaction"}</h2>
+            {error && <p role="alert">{error}</p>}
+            <label>
+              Type
+              <select
+                disabled={!!editing}
+                style={field}
+                value={type}
+                onChange={(event) => {
+                  setType(event.target.value as TxType);
+                  setLines([
+                    {
+                      inventory_item_id: "",
+                      unit_id: "",
+                      quantity: "",
+                      unit_price: "",
+                      original_transaction_item_id: "",
+                    },
+                  ]);
+                  setPayment("");
+                }}
+              >
+                {types.map((entry) => (
+                  <option key={entry.value} value={entry.value}>
+                    {entry.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Reference number
+              <input style={field} value={reference} onChange={(event) => setReference(event.target.value)} />
+            </label>
+            <label>
+              Notes
+              <textarea style={field} value={notes} onChange={(event) => setNotes(event.target.value)} />
+            </label>
+            {lines.map((line, index) => {
+              const inventoryItem = items.find((item) => item.inventory_item_id === line.inventory_item_id);
+              const validUnits =
+                inventoryItem?.units.filter(
+                  (unit) =>
+                    unit.is_active &&
+                    (type.startsWith("ADJUSTMENT_") ||
+                      (type === "RECEIPT" || type === "SUPPLIER_RETURN" ? unit.can_purchase : unit.can_sell)),
+                ) ?? [];
+              const originLines = origins
+                .flatMap((origin) => origin.items.map((original) => ({ original, origin })))
+                .filter(
+                  ({ original }) =>
+                    original.inventory_item_id === line.inventory_item_id &&
+                    Number(original.returnable_stock) > 0,
+                );
+              return (
+                <fieldset
+                  key={index}
+                  style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 12, marginTop: 14 }}
+                >
+                  <legend>Item {index + 1}</legend>
+                  <label>
+                    Inventory item
+                    <select
+                      style={field}
+                      value={line.inventory_item_id}
+                      onChange={(event) =>
+                        updateLine(index, {
+                          inventory_item_id: event.target.value,
+                          unit_id: "",
+                          original_transaction_item_id: "",
+                        })
+                      }
+                    >
+                      <option value="">Choose inventory item</option>
+                      {items
+                        .filter((item) => item.is_active)
+                        .map((item) => (
+                          <option key={item.inventory_item_id} value={item.inventory_item_id}>
+                            {itemName(item)} · stock {item.current_stock}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label>
+                    Unit
+                    <select
+                      style={field}
+                      value={line.unit_id}
+                      onChange={(event) => updateLine(index, { unit_id: event.target.value })}
+                    >
+                      <option value="">Choose configured unit</option>
+                      {validUnits.map((unit) => (
+                        <option key={unit.unit_id} value={unit.unit_id}>
+                          {unitById.get(unit.unit_id) ?? unit.unit_id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Quantity
+                    <input
+                      style={field}
+                      type="number"
+                      min="0.000001"
+                      step="any"
+                      value={line.quantity}
+                      onChange={(event) => updateLine(index, { quantity: event.target.value })}
+                    />
+                  </label>
+                  {!isReturn && (
+                    <label>
+                      Unit price
+                      <input
+                        style={field}
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={line.unit_price}
+                        onChange={(event) => updateLine(index, { unit_price: event.target.value })}
+                      />
+                    </label>
+                  )}
+                  {(type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN") && (
+                    <label>
+                      Original posted item
+                      <select
+                        style={field}
+                        value={line.original_transaction_item_id}
+                        onChange={(event) =>
+                          updateLine(index, { original_transaction_item_id: event.target.value })
+                        }
+                      >
+                        <option value="">Select original item</option>
+                        {originLines.map(({ original, origin }) => (
+                          <option key={original.transaction_item_id} value={original.transaction_item_id}>
+                            {origin.reference_number ?? origin.inventory_transaction_id.slice(0, 8)} ·{" "}
+                            {original.returnable_stock} {unitById.get(inventoryItem?.stock_unit_id ?? "")}{" "}
+                            remaining · {original.transaction_item_id.slice(0, 8)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <button
+                    onClick={() =>
+                      setLines((current) =>
+                        current.length === 1 ? current : current.filter((_, idx) => idx !== index),
+                      )
+                    }
+                  >
+                    Remove line
+                  </button>
+                </fieldset>
+              );
+            })}
+            <button
+              style={{ marginTop: 12 }}
+              onClick={() =>
+                setLines((current) => [
+                  ...current,
+                  {
+                    inventory_item_id: "",
+                    unit_id: "",
+                    quantity: "",
+                    unit_price: "",
+                    original_transaction_item_id: "",
+                  },
+                ])
+              }
+            >
+              Add item
+            </button>
+            {!editing && type === "SALE" && (
+              <>
+                <label>
+                  Initial payment
+                  <input
+                    style={field}
+                    type="number"
+                    min="0"
+                    value={payment}
+                    onChange={(event) => setPayment(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Payment method
+                  <select
+                    style={field}
+                    value={paymentMethod}
+                    onChange={(event) => setPaymentMethod(event.target.value)}
+                  >
+                    <option>Cash</option>
+                    <option>Bank transfer</option>
+                    <option>Mobile money</option>
+                    <option>Other</option>
+                  </select>
+                </label>
+              </>
+            )}
+            <div style={{ display: "flex", justifyContent: "end", gap: 8, marginTop: 18 }}>
+              <button onClick={() => setDraftOpen(false)}>Cancel</button>
+              <button disabled={busy} onClick={() => void create(false)}>
+                Save Draft
+              </button>
+              {!editing && (
+                <button disabled={busy} onClick={() => void create(true)}>
+                  {busy ? "Saving…" : "Post Transaction"}
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+    </main>
+  );
 }
-
