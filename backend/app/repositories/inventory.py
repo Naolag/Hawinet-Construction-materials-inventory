@@ -116,11 +116,16 @@ class InventoryRepository:
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        sales_only: bool = False,
     ) -> list[InventoryTransaction]:
         query = select(InventoryTransaction).order_by(
             InventoryTransaction.created_at.desc(),
             InventoryTransaction.inventory_transaction_id.desc(),
         )
+        if sales_only:
+            query = query.where(
+                InventoryTransaction.transaction_type.in_(("SALE", "CUSTOMER_RETURN"))
+            )
         if transaction_type:
             query = query.where(
                 InventoryTransaction.transaction_type == transaction_type

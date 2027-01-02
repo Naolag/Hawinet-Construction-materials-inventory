@@ -1,12 +1,10 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/client";
 
 export default function LoginForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -19,20 +17,28 @@ export default function LoginForm() {
 
     try {
       const supabase = createClient();
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+      const { data, error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
 
       if (signInError) {
-        setError("Sign in failed. Check your email and password, then try again.");
+        setError(
+          signInError.code === "email_not_confirmed"
+            ? "Confirm your email first, then sign in."
+            : "Sign in failed. Check your email and password, then try again.",
+        );
         return;
       }
 
-      router.replace("/");
-      router.refresh();
+      window.location.replace(
+        data.user?.app_metadata?.role === "manager" ? "/" : "/worker",
+      );
     } catch {
-      setError("Authentication is not configured. Contact the system administrator.");
+      setError(
+        "Authentication is not configured. Contact the system administrator.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -58,7 +64,11 @@ export default function LoginForm() {
         onChange={(event) => setPassword(event.target.value)}
         required
       />
-      {error && <p className="auth-alert" role="alert">{error}</p>}
+      {error && (
+        <p className="auth-alert" role="alert">
+          {error}
+        </p>
+      )}
       <button type="submit" disabled={isSubmitting}>
         {isSubmitting ? "Signing in…" : "Sign in"}
       </button>

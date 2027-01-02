@@ -651,6 +651,8 @@ class InventoryService:
         status: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        *,
+        sales_only: bool = False,
     ) -> list[InventoryTransactionResponse]:
         transactions = await self.repository.get_transactions(
             db,
@@ -658,6 +660,7 @@ class InventoryService:
             status=status,
             limit=limit,
             offset=offset,
+            sales_only=sales_only,
         )
         return await self._responses(db, transactions)
 

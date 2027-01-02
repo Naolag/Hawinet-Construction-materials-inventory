@@ -1,9 +1,10 @@
+import Link from "next/link";
 import LoginForm from "@/components/auth/login-form";
 
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; signup?: string }>;
 }) {
   return <LoginPageContent searchParams={searchParams} />;
 }
@@ -11,9 +12,9 @@ export default function LoginPage({
 async function LoginPageContent({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; signup?: string }>;
 }) {
-  const { error } = await searchParams;
+  const { error, signup } = await searchParams;
   const configurationError =
     error === "configuration" ||
     !process.env.NEXT_PUBLIC_SUPABASE_URL ||
@@ -25,16 +26,27 @@ async function LoginPageContent({
         <div className="auth-heading">
           <span className="auth-brand-mark">H</span>
           <p className="auth-eyebrow">HAWINET INVENTORY</p>
-          <h1>Manager sign in</h1>
-          <p>Sign in with your authorized manager account to continue.</p>
+          <h1>Sign in</h1>
+          <p>Use your manager or worker account.</p>
         </div>
         {configurationError && (
           <p className="auth-alert" role="alert">
-            Supabase is not configured. Add the project URL and publishable key to the frontend environment, then restart the app.
+            Supabase is not configured. Add the project URL and publishable key
+            to the frontend environment, then restart the app.
+          </p>
+        )}
+        {signup && (
+          <p role="status" className="access-notice">
+            {signup === "confirm"
+              ? "Check your email for a confirmation link before signing in. "
+              : ""}
+            A manager must approve your account before you can access sales.
           </p>
         )}
         <LoginForm />
-        <p className="auth-footnote">Access is limited to manager accounts.</p>
+        <p className="auth-footnote">
+          New worker? <Link href="/signup">Sign up</Link>
+        </p>
       </section>
     </main>
   );
