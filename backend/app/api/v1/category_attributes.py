@@ -1,16 +1,19 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.models.attribute import Attribute
+from app.schemas.attribute import AttributeCreate
 from app.schemas.category_attribute import (
     CategoryAttributeCreate,
     CategoryAttributeResponse,
 )
+from app.services.attribute import AttributeService
 from app.services.category_attribute import CategoryAttributeService
-
 
 router = APIRouter(
     prefix="/categories",
@@ -145,3 +148,26 @@ async def remove_category_attribute(
     except Exception:
         await db.rollback()
         raise
+
+
+@router.post(
+    "/{category_id}/attributes/by-name",
+    response_model=CategoryAttributeResponse,
+    status_code=201,
+)
+async def attach_by_name(
+    category_id: uuid.UUID, data: AttributeCreate, db: AsyncSession = Depends(get_db)
+):
+    existing = await db.scalar(
+        select(Attribute).where(
+            func.lower(func.btrim(Attribute.name)) == func.lower(data.name)
+        )
+    )
+    attr = existing or await AttributeService().create(db, data)
+    result = await service.add_attribute(db, category_id, attr.attribute_id)
+    if result == "relationship_exists":
+        raise HTTPException(409, "This attribute is already assigned")
+    if isinstance(result, str):
+        raise HTTPException(404, "Active category or attribute not found")
+    await db.commit()
+    return attr

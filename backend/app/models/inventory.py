@@ -121,6 +121,13 @@ class InventoryItemUnit(Base):
 
 class InventoryTransaction(Base):
     __tablename__ = "inventory_transactions"
+    reverses_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_transactions.inventory_transaction_id"), unique=True
+    )
+    created_by: Mapped[uuid.UUID | None]
+    posted_by: Mapped[uuid.UUID | None]
+    cancelled_by: Mapped[uuid.UUID | None]
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint(
             "transaction_type IN ('RECEIPT','SALE','CUSTOMER_RETURN',"
@@ -161,7 +168,9 @@ class InventoryTransaction(Base):
 class InventoryTransactionItem(Base):
     __tablename__ = "inventory_transaction_items"
     __table_args__ = (
-        CheckConstraint("quantity > 0", name="inventory_transaction_items_quantity_check"),
+        CheckConstraint(
+            "quantity > 0", name="inventory_transaction_items_quantity_check"
+        ),
         CheckConstraint(
             "conversion_factor > 0",
             name="inventory_transaction_items_conversion_check",
@@ -191,7 +200,9 @@ class InventoryTransactionItem(Base):
     )
     inventory_transaction_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("inventory_transactions.inventory_transaction_id", ondelete="RESTRICT"),
+        ForeignKey(
+            "inventory_transactions.inventory_transaction_id", ondelete="RESTRICT"
+        ),
         nullable=False,
     )
     inventory_item_id: Mapped[uuid.UUID] = mapped_column(
@@ -210,8 +221,10 @@ class InventoryTransactionItem(Base):
         Numeric, Computed("quantity * conversion_factor", persisted=True)
     )
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    return_value: Mapped[Decimal | None] = mapped_column(Numeric)
     line_total: Mapped[Decimal | None] = mapped_column(
-        Numeric, Computed("quantity * unit_price", persisted=True)
+        Numeric,
+        Computed("coalesce(return_value, quantity * unit_price)", persisted=True),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -226,8 +239,11 @@ class InventoryTransactionItem(Base):
 
 class InventoryTransactionPayment(Base):
     __tablename__ = "inventory_transaction_payments"
+    recorded_by: Mapped[uuid.UUID | None]
     __table_args__ = (
-        CheckConstraint("amount > 0", name="inventory_transaction_payments_amount_check"),
+        CheckConstraint(
+            "amount > 0", name="inventory_transaction_payments_amount_check"
+        ),
         Index(
             "inventory_transaction_payments_transaction_idx",
             "inventory_transaction_id",
@@ -239,7 +255,9 @@ class InventoryTransactionPayment(Base):
     )
     inventory_transaction_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("inventory_transactions.inventory_transaction_id", ondelete="RESTRICT"),
+        ForeignKey(
+            "inventory_transactions.inventory_transaction_id", ondelete="RESTRICT"
+        ),
         nullable=False,
     )
     amount: Mapped[Decimal] = mapped_column(Numeric, nullable=False)

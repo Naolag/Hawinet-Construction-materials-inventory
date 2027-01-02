@@ -7,7 +7,6 @@ from app.models.measurement_unit import MeasurementUnit
 
 
 class MeasurementUnitRepository:
-
     async def create(
         self,
         db: AsyncSession,
@@ -57,11 +56,9 @@ class MeasurementUnitRepository:
         )
 
         if exclude_unit_id is not None:
-            query = query.where(
-                MeasurementUnit.unit_id != exclude_unit_id
-            )
+            query = query.where(MeasurementUnit.unit_id != exclude_unit_id)
 
-        result = await db.execute(query)
+        result = await db.execute(query.limit(1))
         return result.scalar_one_or_none()
 
     async def update(

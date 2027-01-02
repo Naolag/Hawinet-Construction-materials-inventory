@@ -1,3 +1,7 @@
+import uuid
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -5,6 +9,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
+from app.core.auth import require_manager
 from app.core.config import settings
 
 
@@ -25,6 +30,24 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 
-async def get_db():
+async def get_db(request: Request, manager: dict = Depends(require_manager)):
     async with AsyncSessionLocal() as session:
+        session.info["actor"] = uuid.UUID(manager["id"])
+        # Serialize infrequent catalog edits, including inverse relationships
+        # such as assigning attributes while another manager changes category.
+        path = request.url.path
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            if await session.scalar(
+                text("select to_regnamespace('hawinet_release') is not null")
+            ):
+                raise HTTPException(
+                    503,
+                    "Maintenance in progress. No changes were saved. Refresh later.",
+                )
+            if "/inventory/transactions" in path or path.endswith("/inventory/submit"):
+                await session.execute(
+                    text("select pg_advisory_xact_lock_shared(86991320)")
+                )
+            else:
+                await session.execute(text("select pg_advisory_xact_lock(86991320)"))
         yield session

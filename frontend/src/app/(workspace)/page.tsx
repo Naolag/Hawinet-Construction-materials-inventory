@@ -1,1 +1,6 @@
-import DashboardPage from "@/features/dashboard/components/dashboard-page";export default function Page(){return <DashboardPage/>}
+import LiveBusinessOverview from "@/features/reports/components/live-business-overview";
+
+export default function Page() {
+  return <LiveBusinessOverview />;
+}
+

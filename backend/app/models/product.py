@@ -35,13 +35,14 @@ class Product(Base):
         nullable=True,
     )
 
-    name: Mapped[str | None] = mapped_column(
+    name: Mapped[str] = mapped_column(
         String,
-        nullable=True,
+        nullable=False,
     )
 
-    is_active: Mapped[bool | None] = mapped_column(
-        nullable=True,
+    is_active: Mapped[bool] = mapped_column(
+        nullable=False,
+        default=True,
     )
 
     quantity: Mapped[int | None] = mapped_column(

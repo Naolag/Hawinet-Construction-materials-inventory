@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react"
+import { backendApi } from "@/lib/supabase/backend-api"
 type TxType = "Stock Receipt" | "Sale" | "Customer Return" | "Supplier Return" | "Stock Increase" | "Stock Decrease"
 type TxStatus = "Draft" | "Posted" | "Voided"
 type PaymentStatus = "Paid" | "Partially Paid" | "Unpaid"
@@ -16,16 +17,24 @@ const types: {name:TxType;desc:string;icon:string;color:string;group:string}[] =
  {name:"Stock Increase",desc:"Correct stock with an authorized increase.",icon:"+",color:"#2563EB",group:"Adjustments"},
  {name:"Stock Decrease",desc:"Correct stock with an authorized decrease.",icon:"−",color:"#2563EB",group:"Adjustments"}
 ]
-const initial: Tx[] = [
- {id:"TRX-00128",type:"Stock Receipt",date:"14 Nov 2026",reference:"INV-2026-089",party:"Habesha Building Supply",items:[{product:"Portland Cement",variant:"42.5R · 50 kg",quantity:"100",unit:"bags",unitPrice:"1,150"}],amount:115000,status:"Posted",createdBy:"Abebe K."},
- {id:"TRX-00127",type:"Sale",date:"14 Nov 2026",reference:"POS-00418",party:"Mekdes Construction",items:[{product:"Reinforcement Steel Bar",variant:"12 mm · 12 m",quantity:"20",unit:"pieces",unitPrice:"1,950"}],amount:39000,status:"Posted",paymentStatus:"Partially Paid",paid:20000,paymentMethod:"Cash",payments:[{date:"14 Nov 2026",amount:20000,method:"Cash"}],createdBy:"Sara T."},
- {id:"TRX-00126",type:"Sale",date:"13 Nov 2026",reference:"POS-00417",party:"Walk-in customer",items:[{product:"Interior Emulsion Paint",variant:"White · 20 L",quantity:"3",unit:"buckets",unitPrice:"4,500"}],amount:13500,status:"Posted",paymentStatus:"Unpaid",paid:0,payments:[],createdBy:"Abebe K."},
- {id:"TRX-00125",type:"Customer Return",date:"13 Nov 2026",reference:"TRX-00119",party:"Dawit T.",items:[{product:"Portland Cement",variant:"42.5R · 50 kg",quantity:"2",unit:"bags",unitPrice:"1,250"}],amount:2500,status:"Posted",createdBy:"Sara T."},
- {id:"TRX-00124",type:"Stock Increase",date:"12 Nov 2026",reference:"ADJ-00032",party:"—",items:[{product:"Binding Wire",variant:"",quantity:"15",unit:"kg",unitPrice:"0"}],amount:0,status:"Posted",createdBy:"Admin"},
- {id:"TRX-00123",type:"Supplier Return",date:"12 Nov 2026",reference:"RET-00012",party:"Habesha Building Supply",items:[{product:"Portland Cement",variant:"32.5R · 50 kg",quantity:"5",unit:"bags",unitPrice:"1,100"}],amount:5500,status:"Posted",createdBy:"Abebe K."},
- {id:"TRX-00122",type:"Stock Decrease",date:"11 Nov 2026",reference:"ADJ-00031",party:"—",items:[{product:"Ceramic Floor Tiles",variant:"60 × 60 cm",quantity:"4",unit:"boxes",unitPrice:"0"}],amount:0,status:"Posted",createdBy:"Admin",reason:"Damaged stock"},
- {id:"TRX-00121",type:"Sale",date:"11 Nov 2026",reference:"POS-00416",party:"Alemu Works",items:[{product:"PVC Pipe",variant:"3 inch",quantity:"12",unit:"pieces",unitPrice:"850"}],amount:10200,status:"Draft",paymentStatus:"Unpaid",paid:0,createdBy:"Sara T."}
-]
+type ApiTransaction = {
+ inventory_transaction_id: string; transaction_type: "RECEIPT" | "SALE" | "CUSTOMER_RETURN" | "SUPPLIER_RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT";
+ transaction_date: string; reference_number: string | null; notes: string | null; status: "DRAFT" | "POSTED" | "VOID";
+ items: { inventory_item_id: string; unit_id: string; quantity: string; unit_price: string | null }[];
+ total: string | null; paid_total: string; balance_due: string | null;
+ payments: { payment_date: string; amount: string; payment_method: string | null }[];
+}
+type ApiProduct = { product_id: string; name: string | null; brand: string | null }
+type ApiVariant = { product_variant_id: string; product_id: string }
+type ApiInventoryItem = { inventory_item_id: string; product_id: string | null; product_variant_id: string | null }
+type ApiMeasurementUnit = { unit_id: string; name: string; symbol: string }
+const displayType: Record<ApiTransaction["transaction_type"], TxType> = { RECEIPT:"Stock Receipt", SALE:"Sale", CUSTOMER_RETURN:"Customer Return", SUPPLIER_RETURN:"Supplier Return", ADJUSTMENT_IN:"Stock Increase", ADJUSTMENT_OUT:"Stock Decrease" }
+const displayStatus: Record<ApiTransaction["status"], TxStatus> = { DRAFT:"Draft", POSTED:"Posted", VOID:"Voided" }
+function fromApiTransaction(row: ApiTransaction, itemsById: Map<string, ApiInventoryItem>, productsById: Map<string, ApiProduct>, unitsById: Map<string, ApiMeasurementUnit>, variantProducts: Map<string, string>): Tx {
+ const total = Number(row.total || 0), paid = Number(row.paid_total || 0)
+ const paymentStatus: PaymentStatus = paid <= 0 ? "Unpaid" : paid >= total ? "Paid" : "Partially Paid"
+ return { id: row.inventory_transaction_id, type: displayType[row.transaction_type], date: new Date(row.transaction_date).toLocaleDateString("en-GB", {day:"2-digit",month:"short",year:"numeric"}), reference: row.reference_number || "—", party: "—", items: row.items.map(item => { const inventoryItem=itemsById.get(item.inventory_item_id); const productId=inventoryItem?.product_id || (inventoryItem?.product_variant_id ? variantProducts.get(inventoryItem.product_variant_id) : undefined); const product=productId ? productsById.get(productId) : undefined; const unit=unitsById.get(item.unit_id); return {product:product?.name || (productId ? `Product ${productId.slice(0,8)}` : `Inventory item ${item.inventory_item_id.slice(0,8)}`),variant:inventoryItem?.product_variant_id?"Variant":"",quantity:item.quantity,unit:unit ? `${unit.name} (${unit.symbol})` : `Unit ${item.unit_id.slice(0,8)}`,unitPrice:item.unit_price || ""} }), amount:total, status:displayStatus[row.status], paymentStatus:row.transaction_type === "SALE" ? paymentStatus : undefined, paid, payments:row.payments.map(payment => ({date:new Date(payment.payment_date).toLocaleDateString("en-GB", {day:"2-digit",month:"short",year:"numeric"}),amount:Number(payment.amount),method:payment.payment_method || "—"})), createdBy:"—", note:row.notes || undefined }
+}
 const sampleCatalog = [
  {name:"Portland Cement",variants:["42.5R · 50 kg","32.5R · 50 kg"],units:["bags","pieces","kg"]},
  {name:"Reinforcement Steel Bar",variants:["12 mm · 12 m"],units:["pieces","bundles","kg"]},
@@ -92,7 +101,25 @@ function TypeIcon({type,color}:{type:TxType;color:string}){
 
 export default function TransactionsWorkspace(props:Props){
  const accent=props.accent||"#2563EB", ink=props.textColor||"#1E293B", muted=props.muted||"#64748B", surface=props.surface||"#FFFFFF", line=props.borderColor||"#E2E8F0"
- const [showTypePicker,setShowTypePicker]=React.useState(true),[rows,setRows]=React.useState<Tx[]>(initial),[tab,setTab]=React.useState("All Transactions"),[query,setQuery]=React.useState(""),[status,setStatus]=React.useState("All statuses"),[dateFilter,setDateFilter]=React.useState("All dates"),[modal,setModal]=React.useState(""),[txType,setTxType]=React.useState<TxType>("Stock Receipt"),[selected,setSelected]=React.useState<Tx|null>(null),[party,setParty]=React.useState(""),[reference,setReference]=React.useState(""),[reason,setReason]=React.useState(""),[note,setNote]=React.useState(""),[items,setItems]=React.useState<Item[]>([{product:"",variant:"",quantity:"",unit:"",unitPrice:""}]),[amountPaid,setAmountPaid]=React.useState(""),[paymentMethod,setPaymentMethod]=React.useState("Cash"),[voidReason,setVoidReason]=React.useState(""),[toast,setToast]=React.useState("")
+ const [showTypePicker,setShowTypePicker]=React.useState(false),[rows,setRows]=React.useState<Tx[]>([]),[loadState,setLoadState]=React.useState<"loading"|"ready"|"error">("loading"),[loadError,setLoadError]=React.useState(""),[tab,setTab]=React.useState("All Transactions"),[query,setQuery]=React.useState(""),[status,setStatus]=React.useState("All statuses"),[dateFilter,setDateFilter]=React.useState("All dates"),[modal,setModal]=React.useState(""),[txType,setTxType]=React.useState<TxType>("Stock Receipt"),[selected,setSelected]=React.useState<Tx|null>(null),[party,setParty]=React.useState(""),[reference,setReference]=React.useState(""),[reason,setReason]=React.useState(""),[note,setNote]=React.useState(""),[items,setItems]=React.useState<Item[]>([{product:"",variant:"",quantity:"",unit:"",unitPrice:""}]),[amountPaid,setAmountPaid]=React.useState(""),[paymentMethod,setPaymentMethod]=React.useState("Cash"),[voidReason,setVoidReason]=React.useState(""),[toast,setToast]=React.useState("")
+ React.useEffect(()=>{
+  let cancelled=false
+  Promise.all([
+   backendApi<ApiTransaction[]>("/inventory/transactions"),
+   backendApi<ApiInventoryItem[]>("/inventory/items"),
+   backendApi<ApiProduct[]>("/products"),
+   backendApi<ApiMeasurementUnit[]>("/measurement-units"),
+  ]).then(async ([transactions, inventoryItems, products, units])=>{
+   const variants=await Promise.all(products.map(product=>backendApi<ApiVariant[]>(`/products/${product.product_id}/variants`).catch(()=>[])))
+   const itemsById=new Map(inventoryItems.map(item=>[item.inventory_item_id,item]))
+   const productsById=new Map(products.map(product=>[product.product_id,product]))
+   const unitsById=new Map(units.map(unit=>[unit.unit_id,unit]))
+   const variantProducts=new Map(variants.flat().map(variant=>[variant.product_variant_id,variant.product_id]))
+   if(!cancelled){setRows(transactions.map(row=>fromApiTransaction(row,itemsById,productsById,unitsById,variantProducts)));setLoadState("ready")}
+  })
+   .catch(error=>{if(!cancelled){setLoadError(error instanceof Error?error.message:"Could not load transactions.");setLoadState("error")}})
+  return ()=>{cancelled=true}
+ },[])
  const [page,setPage]=React.useState(1),[staff,setStaff]=React.useState("All staff"),[editingId,setEditingId]=React.useState<string|null>(null),[narrow,setNarrow]=React.useState(false)
  React.useEffect(()=>{const update=()=>setNarrow(window.innerWidth<=700);update();window.addEventListener("resize",update);return()=>window.removeEventListener("resize",update)},[])
  const groups=["All Transactions","Stock Intake","Sales","Returns","Adjustments"]
@@ -116,7 +143,7 @@ export default function TransactionsWorkspace(props:Props){
  const paymentColor=(p?:PaymentStatus)=>p==="Paid"?["#2563EB","#EFF6FF"]:p==="Partially Paid"?["#1E293B","#EFF6FF"]:["#1E293B","#EFF6FF"]
  const statusColor=(s:TxStatus)=>s==="Posted"?["#2563EB","#EFF6FF"]:s==="Draft"?["#1E293B","#EFF6FF"]:["#64748B","#F1F5F9"]
  const txColor=(t:TxType)=>{const c=types.find(x=>x.name===t)?.color||accent;return [c,c+"18"]}
- const rowActions=(r:Tx)=><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button className="txn-btn" style={{padding:"6px 9px"}} onClick={()=>openDetails(r)}>View</button>{r.status==="Draft"&&<button className="txn-btn primary" style={{padding:"6px 9px"}} onClick={()=>openDetails(r)}>Post</button>}</div>
+ const rowActions=(r:Tx)=><div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button className="txn-btn" style={{padding:"6px 9px"}} onClick={()=>openDetails(r)}>View</button></div>
  const cssVars={"--accent":accent,"--ink":ink,"--muted":muted,"--surface":surface,"--line":line} as React.CSSProperties
  return <div className="txn-root" style={{...cssVars,...props.style}}><style>{css}</style>
   <div style={{display:"flex",flexDirection:"column",gap:22}}>
@@ -126,11 +153,13 @@ export default function TransactionsWorkspace(props:Props){
     <div style={{display:"flex",justifyContent:"end"}}><button className="txn-btn txn-chooser-cancel" onClick={()=>setShowTypePicker(false)}>Cancel</button></div>
    </section>:<header className="txn-head" style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:16}}>
     <div><h1 style={{fontSize:28,fontWeight:500,margin:"0 0 7px",letterSpacing:"-.5px"}}>Transactions</h1><p style={{fontSize:12,color:muted,margin:0}}>Manage stock movements and transaction records.</p></div>
-    <button className="txn-btn primary" onClick={()=>setShowTypePicker(true)} style={{padding:"11px 16px",fontSize:12}}>＋ New Transaction</button>
+    <button className="txn-btn primary" disabled style={{padding:"11px 16px",fontSize:12}} title="Transaction creation will be enabled after the live form is mapped to the API">＋ New Transaction</button>
    </header>}
    <div className="txn-summary" style={{display:"grid",gridTemplateColumns:"repeat(4,minmax(0,1fr))",gap:12}}>
     {[["All Transactions",String(total),"All recorded transactions"],["Receipt Transactions",String(received),"Receipts, customer returns & increases"],["Issue Transactions",String(issued),"Sales, supplier returns & decreases"],["Drafts",String(drafts),"Awaiting posting"]].map((m,i)=><div className="txn-panel" key={m[0]} style={{padding:"17px 18px",minWidth:0}}><div style={{fontSize:11,color:muted,marginBottom:10}}>{m[0]}</div><div style={{fontSize:25,fontWeight:600,letterSpacing:"-.5px"}}>{m[1]}</div><div style={{fontSize:10,color:muted,marginTop:6}}>{m[2]}</div></div>)}
    </div>
+   {loadState==="loading"&&<div role="status" className="txn-panel" style={{padding:16,fontSize:12,color:muted}}>Loading transactions from the backend…</div>}
+   {loadState==="error"&&<div role="alert" className="txn-panel" style={{padding:16,fontSize:12,color:"#B91C1C"}}>Could not load live transactions: {loadError}</div>}
    <section className="txn-panel" style={{overflow:"hidden"}}>
     <div style={{padding:"0 18px",borderBottom:"1px solid "+line,display:"flex",gap:2,overflowX:"auto"}}>{groups.map(g=><button className={"txn-tab"+(tab===g?" active":"")} key={g} onClick={()=>{setTab(g);setPage(1)}}>{g}</button>)}</div>
     <div className="txn-filter" style={{display:"flex",gap:9,padding:16,flexWrap:"wrap",alignItems:"center"}}>
@@ -143,16 +172,16 @@ export default function TransactionsWorkspace(props:Props){
     <div className="txn-desktop" style={{overflowX:"auto"}}>
      <table className="txn-table"><thead><tr>{["Transaction ID","Date","Type","Reference / Party","Items","Total Amount","Payment","Created By","Status","Actions"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>
       {pageRows.map(r=><tr key={r.id}><td style={{fontWeight:600,whiteSpace:"nowrap"}}>{r.id}</td><td style={{whiteSpace:"nowrap",color:muted}}>{r.date}</td><td><Pill color={txColor(r.type)[0]} bg={txColor(r.type)[1]}>{r.type}</Pill></td><td><div style={{fontWeight:500}}>{r.party}</div><div style={{fontSize:10,color:muted,marginTop:4}}>{r.reference}</div></td><td>{r.items.length}</td><td style={{whiteSpace:"nowrap"}}>{r.amount?money(r.amount):"—"}</td><td>{r.type==="Sale"&&r.paymentStatus?<Pill color={paymentColor(r.paymentStatus)[0]} bg={paymentColor(r.paymentStatus)[1]}>{r.paymentStatus}</Pill>:"—"}</td><td style={{whiteSpace:"nowrap"}}>{r.createdBy}</td><td><Pill color={statusColor(r.status)[0]} bg={statusColor(r.status)[1]}>{r.status}</Pill></td><td>{rowActions(r)}</td></tr>)}
-      {!pageRows.length&&<tr><td colSpan={10} style={{padding:36,textAlign:"center",color:muted}}>No transactions match these filters.</td></tr>}
+      {!pageRows.length&&<tr><td colSpan={10} style={{padding:36,textAlign:"center",color:muted}}>{loadState==="ready"&&rows.length===0?"No transactions exist in the connected database yet.":"No transactions match these filters."}</td></tr>}
      </tbody></table>
     </div>
     <div className="txn-mobile" style={{display:"none",padding:"0 12px 12px",flexDirection:"column",gap:9}}>
      {pageRows.map(r=><article className="txn-card" key={r.id} onClick={()=>openDetails(r)}><div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong style={{fontSize:12}}>{r.id}</strong><Pill color={statusColor(r.status)[0]} bg={statusColor(r.status)[1]}>{r.status}</Pill></div><div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><Pill color={txColor(r.type)[0]} bg={txColor(r.type)[1]}>{r.type}</Pill><span style={{fontSize:10,color:muted}}>{r.date}</span></div><div style={{fontSize:12,fontWeight:500}}>{r.party}</div><div style={{display:"flex",justifyContent:"space-between",fontSize:11}}><span className="txn-muted">{r.items.length} item(s) · {r.reference}</span><strong>{r.amount?money(r.amount):"—"}</strong></div>{r.paymentStatus&&<Pill color={paymentColor(r.paymentStatus)[0]} bg={paymentColor(r.paymentStatus)[1]}>{r.paymentStatus}</Pill>}</article>)}
-     {!pageRows.length&&<div style={{padding:28,textAlign:"center",color:muted,fontSize:12}}>No transactions match these filters.</div>}
+     {!pageRows.length&&<div style={{padding:28,textAlign:"center",color:muted,fontSize:12}}>{loadState==="ready"&&rows.length===0?"No transactions exist in the connected database yet.":"No transactions match these filters."}</div>}
     </div>
     <footer style={{padding:"13px 17px",borderTop:"1px solid "+line,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",fontSize:10,color:muted}}><span>Showing {visible.length?((page-1)*pageSize+1)+"–"+Math.min(page*pageSize,visible.length):0} of {visible.length} transactions</span><div style={{display:"flex",alignItems:"center",gap:8}}><button className="txn-btn" disabled={page===1} onClick={()=>setPage(p=>p-1)} style={{padding:"7px 10px"}}>Previous</button><span>{page} / {pageCount}</span><button className="txn-btn" disabled={page>=pageCount} onClick={()=>setPage(p=>p+1)} style={{padding:"7px 10px"}}>Next</button></div></footer>
    </section>
-   <div style={{fontSize:10,color:muted}}>Prototype only · Sample records · Changes reset when the page reloads.</div>
+   <div style={{fontSize:10,color:muted}}>Live backend records · Read only while the transaction form is being connected.</div>
   </div>
   {modal==="choose"&&<Modal onClose={()=>setModal("")}><div className="txn-chooser">
    <div style={{marginBottom:15}}><h2 style={{fontSize:20,fontWeight:600,margin:"4px 0 7px",letterSpacing:"-.35px",color:"#1E293B"}}>New Transaction</h2><p style={{fontSize:16,color:"#64748B",margin:0}}>Choose the type of transaction you want to record.</p></div>
@@ -200,7 +229,7 @@ export default function TransactionsWorkspace(props:Props){
    {selected.type==="Sale"&&<div style={{marginTop:14,padding:13,background:"#F8FAFC",borderRadius:9}}><div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><span style={{fontSize:11,color:muted}}>Amount paid</span><strong style={{fontSize:12}}>{money(selected.paid||0)}</strong></div><div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><span style={{fontSize:11,color:muted}}>Outstanding</span><strong style={{fontSize:12,color:(selected.amount-(selected.paid||0))>0?"#1E293B":"#2563EB"}}>{money(Math.max(0,selected.amount-(selected.paid||0)))}</strong></div><Pill color={paymentColor(selected.paymentStatus)[0]} bg={paymentColor(selected.paymentStatus)[1]}>{selected.paymentStatus||"Unpaid"}</Pill></div>}
    {selected.payments&&selected.payments.length>0&&<div style={{marginTop:14}}><strong style={{fontSize:12}}>Payment history</strong><div style={{marginTop:8,border:"1px solid "+line,borderRadius:8,overflow:"hidden"}}>{selected.payments.map((p,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:10,borderBottom:i===selected.payments!.length-1?"none":"1px solid "+line,fontSize:10}}><span>{p.date} · {p.method}</span><strong>{money(p.amount)}</strong></div>)}</div></div>}{(selected.note||selected.reason)&&<div style={{marginTop:14,fontSize:11,color:muted}}>Notes / reason: {selected.note||selected.reason}</div>}
    {selected.status==="Voided"&&<div style={{marginTop:14,padding:12,background:"#F8FAFC",borderRadius:8,fontSize:11,color:muted}}>Void reason: {selected.voidReason}</div>}
-   <div style={{display:"flex",justifyContent:"end",gap:8,flexWrap:"wrap",marginTop:20}}>{selected.status==="Draft"&&<button className="txn-btn" onClick={()=>{setEditingId(selected.id);setTxType(selected.type);setParty(selected.party==="—"?"":selected.party);setReference(selected.reference==="—"?"":selected.reference);setReason(selected.reason||"");setNote(selected.note||"");setItems(selected.items.map(i=>({...i})));setAmountPaid(String(selected.paid||0));setModal("form")}}>Edit Draft</button>}{selected.type==="Sale"&&selected.status==="Posted"&&selected.paymentStatus!=="Paid"&&<button className="txn-btn" onClick={()=>openPayment(selected)}>＋ Add Payment</button>}{selected.status==="Draft"&&<button className="txn-btn primary" onClick={()=>{setRows(old=>old.map(r=>r.id===selected.id?{...r,status:"Posted"}:r));setSelected({...selected,status:"Posted"});notify("Draft posted in prototype.")}}>Post Transaction</button>}{selected.status==="Posted"&&<button className="txn-btn" style={{color:"#1E293B"}} onClick={()=>setModal("void")}>Void Transaction</button>}<button className="txn-btn" onClick={()=>setModal("")}>Close</button></div>
+   <div style={{display:"flex",justifyContent:"end",gap:8,flexWrap:"wrap",marginTop:20}}><button className="txn-btn" onClick={()=>setModal("")}>Close</button></div>
   </div></Modal>}
   {modal==="payment"&&selected&&<Modal onClose={()=>setModal("details")}><div style={{padding:22}}><h2 style={{fontSize:19,fontWeight:500,margin:"0 0 6px"}}>Add Payment</h2><p style={{fontSize:11,color:muted,margin:"0 0 18px"}}>{selected.id} · Outstanding {money(selected.amount-(selected.paid||0))}</p><Field label="Payment amount" required><input className="txn-input" type="number" min="0" max={selected.amount-(selected.paid||0)} placeholder="Enter amount" value={amountPaid} onChange={e=>setAmountPaid(e.target.value)}/></Field><div style={{marginTop:12}}><Field label="Payment method"><select className="txn-select" value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}><option>Cash</option><option>Bank transfer</option><option>Mobile money</option><option>Other</option></select></Field></div><div style={{display:"flex",justifyContent:"end",gap:8,marginTop:20}}><button className="txn-btn" onClick={()=>setModal("details")}>Cancel</button><button className="txn-btn primary" onClick={addPayment}>Save Payment</button></div></div></Modal>}
   {modal==="void"&&selected&&<Modal onClose={()=>setModal("details")}><div style={{padding:22}}><h2 style={{fontSize:19,fontWeight:500,margin:"0 0 6px"}}>Void Transaction</h2><p style={{fontSize:11,color:muted,margin:"0 0 16px"}}>Voiding a posted transaction requires authorization and a reason. A real system must also reverse its stock movement safely.</p><Field label="Void reason" required><textarea className="txn-textarea" rows={3} placeholder="Explain why this transaction is being voided" value={voidReason} onChange={e=>setVoidReason(e.target.value)}/></Field><div style={{display:"flex",justifyContent:"end",gap:8,marginTop:18}}><button className="txn-btn" onClick={()=>setModal("details")}>Cancel</button><button className="txn-btn" style={{background:"#1E293B",color:"#FFFFFF",borderColor:"#1E293B"}} disabled={!voidReason.trim()} onClick={voidTransaction}>Confirm Void</button></div></div></Modal>}

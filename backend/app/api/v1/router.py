@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.api.v1.attributes import router as attributes_router
 from app.api.v1.categories import router as categories_router
@@ -10,8 +10,12 @@ from app.api.v1.variants import router as variants_router
 from app.api.v1.variant_attributes import (
     router as variant_attributes_router,
 )
+from app.core.auth import require_manager
 
-api_router = APIRouter(prefix="/api/v1")
+api_router = APIRouter(
+    prefix="/api/v1",
+    dependencies=[Depends(require_manager)],
+)
 
 api_router.include_router(categories_router)
 api_router.include_router(attributes_router)

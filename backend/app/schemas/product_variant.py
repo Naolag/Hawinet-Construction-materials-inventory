@@ -1,11 +1,13 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.variant_attribute import VariantAttributeCreate
 
 
 class ProductVariantCreate(BaseModel):
-    pass
+    attributes: list[VariantAttributeCreate] = Field(min_length=1)
 
 
 class ProductVariantResponse(BaseModel):

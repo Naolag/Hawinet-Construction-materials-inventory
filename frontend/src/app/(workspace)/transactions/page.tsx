@@ -1,1 +1,6 @@
-import TransactionsWorkspace from "@/features/transactions/components/transactions-workspace";export default function Page(){return <TransactionsWorkspace/>}
+import TransactionsLiveWorkspace from "@/features/transactions/components/transactions-live-workspace";
+
+export default function Page() {
+  return <TransactionsLiveWorkspace />;
+}
+

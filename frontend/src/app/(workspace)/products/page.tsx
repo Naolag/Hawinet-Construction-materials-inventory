@@ -1,1 +1,6 @@
-import ProductsWorkspace from "@/features/products/components/products-workspace";export default function Page(){return <ProductsWorkspace/>}
+import ProductsLiveWorkspace from "@/features/products/components/products-live-workspace";
+
+export default function Page() {
+  return <ProductsLiveWorkspace />;
+}
+

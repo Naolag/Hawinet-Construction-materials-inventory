@@ -1,9 +1,16 @@
-import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals.js";
-import nextTs from "eslint-config-next/typescript.js";
+import { FlatCompat } from "@eslint/eslintrc";
+import { fileURLToPath } from "node:url";
 
-export default defineConfig([
-  nextVitals,
-  nextTs,
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
-]);
+const compat = new FlatCompat({ baseDirectory: fileURLToPath(new URL(".", import.meta.url)) });
+const config = [
+  { ignores: [".next/**", "out/**", "build/**", "next-env.d.ts"] },
+  ...compat.extends("next/core-web-vitals", "next/typescript"),
+  // Keep legacy demo typing debt visible without weakening the live manager rules.
+  {
+    files: [
+      "src/features/{products,inventory,reports}/components/{products,inventory,reports}-workspace.tsx",
+    ],
+    rules: { "@typescript-eslint/no-explicit-any": "warn" },
+  },
+];
+export default config;

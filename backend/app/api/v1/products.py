@@ -1,7 +1,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -52,9 +52,10 @@ async def create_product(
     response_model=list[ProductResponse],
 )
 async def get_products(
+    include_inactive: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
 ):
-    return await service.get_all(db)
+    return await service.get_all(db, include_inactive=include_inactive)
 
 
 @router.get(
@@ -134,3 +135,4 @@ async def delete_product(
     except Exception:
         await db.rollback()
         raise
+

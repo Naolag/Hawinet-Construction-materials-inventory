@@ -1,16 +1,19 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
+
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class VariantAttributeCreate(BaseModel):
     attribute_id: uuid.UUID
-    value: str
+    value: NonBlank
 
 
 class VariantAttributeUpdate(BaseModel):
-    value: str
+    value: NonBlank
 
 
 class VariantAttributeResponse(BaseModel):
