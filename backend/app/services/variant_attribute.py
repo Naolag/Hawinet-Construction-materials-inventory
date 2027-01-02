@@ -5,7 +5,7 @@ from app.repositories.category_attribute import CategoryAttributeRepository
 from app.repositories.product import ProductRepository
 from app.repositories.variant import VariantRepository
 from app.repositories.variant_attribute import VariantAttributeRepository
-from app.services.catalog_guard import protect_history, validate_variant
+from app.services.catalog_guard import category_root_id, protect_history, validate_variant
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -41,9 +41,10 @@ class VariantAttributeService:
         if not product:
             return "variant_not_found"
 
-        allowed = await self.category_attribute_repository.exists(
+        root_id = await category_root_id(db, product.category_id)
+        allowed = root_id is not None and await self.category_attribute_repository.exists(
             db,
-            product.category_id,
+            root_id,
             attribute_id,
         )
 

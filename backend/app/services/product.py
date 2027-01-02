@@ -5,7 +5,7 @@ from app.models.product import Product
 from app.repositories.category import CategoryRepository
 from app.repositories.product import ProductRepository
 from app.schemas.product import ProductCreate, ProductUpdate
-from app.services.catalog_guard import reject_if, validate_product
+from app.services.catalog_guard import category_root_id, reject_if, validate_product
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -24,7 +24,7 @@ class ProductService:
             data.category_id,
         )
 
-        if not category:
+        if not category or await category_root_id(db, data.category_id) is None:
             return "category_not_found"
 
         name = data.name
@@ -77,7 +77,8 @@ class ProductService:
                 data.category_id,
             )
 
-            if not category:
+            root_id = await category_root_id(db, data.category_id) if category else None
+            if root_id is None:
                 return "category_not_found"
 
             if product.category_id != data.category_id:
@@ -89,7 +90,7 @@ class ProductService:
                     where c.category_id=:category and c.attribute_id=a.attribute))""",
                     "The new category does not support existing variant attributes.",
                     id=product_id,
-                    category=data.category_id,
+                    category=root_id,
                 )
             product.category_id = data.category_id
 

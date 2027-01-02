@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from app.models.category import Category
 from app.repositories.category import CategoryRepository
 from app.schemas.category import CategoryCreate, CategoryUpdate
-from app.services.catalog_guard import reject_if
+from app.services.catalog_guard import category_root_id, reject_if, validate_category_reparent
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -34,6 +35,8 @@ class CategoryService:
     ) -> Category:
 
         await validate_parent(db, data.parent_category_id)
+        if data.parent_category_id is not None and await category_root_id(db, data.parent_category_id) is None:
+            raise HTTPException(409, "Choose a parent with an active category hierarchy.")
         category = Category(
             name=data.name.strip(),
             description=data.description,
@@ -74,8 +77,9 @@ class CategoryService:
         if "description" in fields_set:
             category.description = data.description
 
-        if "parent_category_id" in fields_set:
+        if "parent_category_id" in fields_set and data.parent_category_id != category.parent_category_id:
             await validate_parent(db, data.parent_category_id, category_id)
+            await validate_category_reparent(db, category_id, data.parent_category_id)
             category.parent_category_id = data.parent_category_id
 
         return await self.repository.update(db, category)

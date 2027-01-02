@@ -92,8 +92,33 @@ async def run_flows(client):
     assert await call("GET", path) == []
     await post(path, attributes=values)
     await post(path, 409, attributes=values)
-    await call("PATCH", f"products/{other}", 409, category_id=sub)
+    # Selecting a subcategory stores that category ID, but still uses the root's attributes.
+    assert (await call("PATCH", f"products/{other}", category_id=sub))["category_id"] == sub
+    assert (await call("GET", f"categories/{sub}/attributes")) == await call("GET", f"categories/{cat}/attributes")
+    nested = (await post("categories", name="Nested", parent_category_id=sub))["category_id"]
+    assert (await call("GET", f"categories/{nested}/attributes"))[0]["attribute_id"] == attr
+    subproduct = await post("products", name="Sub product", category_id=nested)
+    assert subproduct["category_id"] == nested
+    subvariant = await post(f"products/{subproduct['product_id']}/variants", attributes=values)
+    assert subvariant["product_id"] == subproduct["product_id"]
+    assert (await call("GET", f"variants/{subvariant['product_variant_id']}/attributes"))[0]["value"] == "42.5"
+    # Unassigned attributes and subcategory-owned assignments must be rejected.
+    unrelated = (await post("categories", name="Unrelated"))["category_id"]
+    extra = (await post("attributes", name="Unrelated dimension"))["attribute_id"]
+    await post(f"categories/{unrelated}/attributes", attribute_id=extra)
+    await post(f"categories/{sub}/attributes", 409, attribute_id=extra)
+    await post(f"categories/{sub}/attributes/by-name", 409, name="Child-only")
+    await call("DELETE", f"categories/{sub}/attributes/{attr}", 409)
+    await post(f"products/{subproduct['product_id']}/variants", 409, attributes=[dict(attribute_id=extra,value="10")])
+    # Changing product category or moving a subtree cannot strand existing variant values.
+    await call("PATCH", f"products/{subproduct['product_id']}", 409, category_id=unrelated)
+    await call("PATCH", f"categories/{sub}", 409, parent_category_id=unrelated)
+    await call("PATCH", f"categories/{sub}", 409, parent_category_id=None)
+    await call("PATCH", f"categories/{cat}", 409, parent_category_id=unrelated)
     await call("DELETE", f"categories/{cat}/attributes/{attr}", 409)
+    # Even without active products directly assigned to a root, descendants protect the assignment.
+    assert (await call("GET", f"products/{other}"))["category_id"] == sub
+    assert (await call("GET", f"categories/{sub}/attributes"))[0]["attribute_id"] == attr
     unit = (await call("GET", "measurement-units"))[0]
     pc = unit["unit_id"]
     dz = (
@@ -213,7 +238,9 @@ async def run_flows(client):
     extra = await post(f"categories/{cat}/attributes/by-name", name="Shade")
     assert extra["name"] == "Shade"
     await post(f"categories/{cat}/attributes/by-name", 409, name="shade")
-    await post(f"categories/{sub}/attributes/by-name", name="Shade")
+    await post(f"categories/{sub}/attributes/by-name", 409, name="Shade")
+    assert any(a["attribute_id"] == extra["attribute_id"] for a in await call("GET", f"categories/{sub}/attributes"))
+    assert (await post(f"categories/{unrelated}/attributes/by-name", name="Shade"))["attribute_id"] == extra["attribute_id"]
     await call("PATCH", f"inventory/items/{iid}/status", 409, is_active=False)
     # Split 1 ETB evenly across three units and clear the rounding residual.
     box = await post(

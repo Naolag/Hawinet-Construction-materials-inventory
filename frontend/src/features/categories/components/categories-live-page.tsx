@@ -2,12 +2,10 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { backendApi } from "@/lib/supabase/backend-api";
+import { categoryLabel, categoryPath, orderedCategories, rootCategoryId, type CategoryNode } from "../category-tree";
 
-type Category = {
-  category_id: string;
-  name: string;
+type Category = CategoryNode & {
   description: string | null;
-  parent_category_id: string | null;
   created_at: string;
 };
 type CategoryAttribute = { attribute_id: string; name: string };
@@ -29,9 +27,12 @@ export default function CategoriesLivePage() {
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [parentId, setParentId] = useState("");
   const [query, setQuery] = useState("");
   const [attributeCategory, setAttributeCategory] = useState<Category | null>(null);
   const [attributes, setAttributes] = useState<CategoryAttribute[]>([]);
+  const [attributesLoading,setAttributesLoading] = useState(false);
+  const [attributeError,setAttributeError] = useState("");
   const [newAttribute, setNewAttribute] = useState("");
 
   const load = useCallback(async () => {
@@ -49,15 +50,16 @@ export default function CategoriesLivePage() {
     void load();
   }, [load]);
 
-  function open(category?: Category) {
+  function open(category?: Category, parent?: Category) {
     setEditing(category ?? null);
     setName(category?.name ?? "");
     setDescription(category?.description ?? "");
+    setParentId(category?.parent_category_id ?? parent?.category_id ?? "");
     setError("");
     setFormOpen(true);
   }
   async function save() {
-    if (!name.trim()) return;
+    if (!name.trim() || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -67,7 +69,10 @@ export default function CategoriesLivePage() {
           method: "PATCH",
           body: JSON.stringify(body),
         });
-      else await backendApi("/categories", { method: "POST", body: JSON.stringify(body) });
+      else await backendApi("/categories", {
+        method: "POST",
+        body: JSON.stringify({ ...body, parent_category_id: parentId || null }),
+      });
       setEditing(null);
       setFormOpen(false);
       setName("");
@@ -81,17 +86,22 @@ export default function CategoriesLivePage() {
   }
   async function showAttributes(category: Category) {
     setAttributeCategory(category);
-    setError("");
+    setAttributes([]);
+    setNewAttribute("");
+    setAttributeError("");
+    setAttributesLoading(true);
     try {
       setAttributes(await backendApi<CategoryAttribute[]>(`/categories/${category.category_id}/attributes`));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load category attributes.");
+      setAttributeError(err instanceof Error ? err.message : "Could not load category attributes.");
+    } finally {
+      setAttributesLoading(false);
     }
   }
   async function addAttribute() {
-    if (!attributeCategory || !newAttribute.trim()) return;
+    if (!attributeCategory || attributeCategory.parent_category_id || !newAttribute.trim() || busy) return;
     setBusy(true);
-    setError("");
+    setAttributeError("");
     try {
       await backendApi(`/categories/${attributeCategory.category_id}/attributes/by-name`, {
         method: "POST",
@@ -102,15 +112,17 @@ export default function CategoriesLivePage() {
         await backendApi<CategoryAttribute[]>(`/categories/${attributeCategory.category_id}/attributes`),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add category attribute.");
+      setAttributeError(err instanceof Error ? err.message : "Could not add category attribute.");
     } finally {
       setBusy(false);
     }
   }
 
-  const filtered = categories.filter((category) =>
-    `${category.name} ${category.description ?? ""}`.toLowerCase().includes(query.toLowerCase()),
+  const ordered = orderedCategories(categories);
+  const filtered = ordered.filter((category) =>
+    `${categoryLabel(categories,category.category_id)} ${category.description ?? ""}`.toLowerCase().includes(query.toLowerCase()),
   );
+  const attributeRoot = attributeCategory ? categories.find(c => c.category_id === rootCategoryId(categories, attributeCategory.category_id)) : undefined;
   return (
     <main className="demo-live-workspace" style={{ maxWidth: 1100, margin: "0 auto", color: "#1e293b" }}>
       <header
@@ -125,7 +137,7 @@ export default function CategoriesLivePage() {
       >
         <div>
           <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Categories</h1>
-          <p style={{ color: "#64748b" }}>Category records and attribute assignments from the backend.</p>
+          <p style={{ color: "#64748b" }}>Manage categories, subcategories and their shared attributes.</p>
         </div>
         <button className="live-primary" onClick={() => open()}>Add Category</button>
       </header>
@@ -162,7 +174,10 @@ export default function CategoriesLivePage() {
             <tbody>
               {filtered.map((category) => (
                 <tr key={category.category_id}>
-                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{category.name}</td>
+                  <td style={{ padding: 12, paddingLeft: 12 + 18 * Math.min(5, (categoryPath(categories,category.category_id)?.length ?? 1)-1), borderBottom: "1px solid #f1f5f9" }}>
+                    <strong>{category.parent_category_id ? "↳ " : ""}{category.name}</strong>
+                    {category.parent_category_id && <small style={{display:"block",color:"#64748b",fontSize:11,marginTop:3}}>{categoryLabel(categories,category.parent_category_id)}</small>}
+                  </td>
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
                     {category.description || "—"}
                   </td>
@@ -171,7 +186,8 @@ export default function CategoriesLivePage() {
                   </td>
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>
                     <button onClick={() => open(category)}>Edit</button>{" "}
-                    <button onClick={() => void showAttributes(category)}>Attributes</button>
+                    <button onClick={() => void showAttributes(category)}>{category.parent_category_id ? "Inherited attributes" : "Attributes"}</button>{" "}
+                    <button onClick={() => open(undefined,category)}>Add subcategory</button>
                   </td>
                 </tr>
               ))}
@@ -180,7 +196,15 @@ export default function CategoriesLivePage() {
         )}
       </section>
       {formOpen && (
-        <Dialog title={editing ? "Edit Category" : "Add Category"} close={() => setFormOpen(false)}>
+        <Dialog title={editing ? "Edit Category" : parentId ? "Add Subcategory" : "Add Category"} close={() => { if (!busy) setFormOpen(false); }}>
+          {error && <p role="alert" style={{color:"#991b1b"}}>{error}</p>}
+          {!editing ? <label style={{ display: "block", margin: "12px 0" }}>
+            Parent category
+            <select style={inputStyle} value={parentId} onChange={e=>setParentId(e.target.value)} disabled={busy}>
+              <option value="">None — main category</option>
+              {ordered.map(c=><option key={c.category_id} value={c.category_id}>{categoryLabel(categories,c.category_id)}</option>)}
+            </select>
+          </label> : <p style={{color:"#64748b"}}>Parent: {editing.parent_category_id ? categoryLabel(categories,editing.parent_category_id) : "None — main category"}</p>}
           <label style={{ display: "block", margin: "12px 0" }}>
             Name
             <input style={inputStyle} value={name} onChange={(event) => setName(event.target.value)} />
@@ -199,12 +223,16 @@ export default function CategoriesLivePage() {
         </Dialog>
       )}
       {attributeCategory && (
-        <Dialog title={`${attributeCategory.name} attributes`} close={() => setAttributeCategory(null)}>
+        <Dialog title={`${attributeCategory.name} attributes`} close={() => { if (!busy && !attributesLoading) setAttributeCategory(null); }}>
+          {attributeCategory.parent_category_id && <p style={{color:"#64748b"}}>Inherited from {attributeRoot?.name ?? "the main category"}. Subcategories do not own attributes; manage them on the main category.</p>}
+          {attributeError && <p role="alert" style={{color:"#991b1b"}}>{attributeError}</p>}
+          {attributesLoading ? <p role="status">Loading attributes…</p> : !attributes.length && !attributeError ? <p>No attributes assigned.</p> : null}
           <ul>
             {attributes.map((attribute) => (
               <li key={attribute.attribute_id}>{attribute.name}</li>
             ))}
           </ul>
+          {!attributeCategory.parent_category_id && <>
           <label style={{ display: "block", margin: "12px 0" }}>
             Add existing or new attribute
             <input
@@ -213,9 +241,10 @@ export default function CategoriesLivePage() {
               onChange={(event) => setNewAttribute(event.target.value)}
             />
           </label>
-          <button disabled={busy || !newAttribute.trim()} onClick={() => void addAttribute()}>
+          <button disabled={busy || attributesLoading || !newAttribute.trim()} onClick={() => void addAttribute()}>
             Assign attribute
           </button>
+          </>}
         </Dialog>
       )}
     </main>
@@ -242,6 +271,7 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
       <section
         role="dialog"
         aria-modal="true"
+        aria-label={title}
         style={{
           width: "min(520px, 100%)",
           background: "white",

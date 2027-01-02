@@ -9,14 +9,61 @@ async def reject_if(db, query, detail, **params):
         raise HTTPException(409, detail)
 
 
-async def validate_product(db, product):
-    if product.is_active:
+async def category_root_id(db, category_id):
+    """Find the active top-level category for a category or any descendant.
+
+    UNION (not UNION ALL) also terminates safely if legacy data has a cycle.
+    An inactive or incomplete ancestry cannot resolve to an active root.
+    """
+    return await db.scalar(
+        text("""
+        with recursive ancestors as (
+            select category_id,parent_category_id from categories
+            where category_id=:id and is_active
+            union
+            select c.category_id,c.parent_category_id from categories c
+            join ancestors a on c.category_id=a.parent_category_id where c.is_active
+        )
+        select category_id from ancestors where parent_category_id is null
+        """),
+        {"id": category_id},
+    )
+
+
+async def validate_category_reparent(db, category_id, parent_id):
+    """Moving a subtree must not strand historical variant attributes."""
+    target_root = await category_root_id(db, parent_id) if parent_id else category_id
+    if parent_id:
+        if target_root is None:
+            raise HTTPException(409, "Choose a parent with an active category hierarchy.")
         await reject_if(
             db,
-            "select not exists(select from categories where category_id=:category and is_active)",
-            "Restore or change the category before reactivating this product.",
-            category=product.category_id,
+            "select exists(select from category_attributes where category_id=:id)",
+            "A category with its own attributes cannot become a subcategory.",
+            id=category_id,
         )
+    await reject_if(
+        db,
+        """with recursive descendants as (
+            select category_id from categories where category_id=:id
+            union select c.category_id from categories c
+            join descendants d on c.parent_category_id=d.category_id
+        )
+        select exists(select from products p join descendants d using(category_id)
+          join product_variants v using(product_id)
+          join variant_attributes a on a.variant=v.product_variant_id
+          where not exists(select from category_attributes ca
+            where ca.category_id=:root and ca.attribute_id=a.attribute))""",
+        "The new category hierarchy does not support existing variant attributes.",
+        id=category_id,
+        root=target_root,
+    )
+
+
+async def validate_product(db, product):
+    if product.is_active:
+        if await category_root_id(db, product.category_id) is None:
+            raise HTTPException(409, "Restore or change the category before activating this product.")
     else:
         await reject_if(
             db,

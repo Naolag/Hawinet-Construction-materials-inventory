@@ -2,16 +2,15 @@ import uuid
 
 from app.models.category_attribute import CategoryAttribute
 from app.repositories.attribute import AttributeRepository
-from app.repositories.category import CategoryRepository
 from app.repositories.category_attribute import CategoryAttributeRepository
-from app.services.catalog_guard import reject_if
+from app.services.catalog_guard import category_root_id, reject_if
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class CategoryAttributeService:
     def __init__(self):
         self.repository = CategoryAttributeRepository()
-        self.category_repository = CategoryRepository()
         self.attribute_repository = AttributeRepository()
 
     async def get_attributes(
@@ -19,18 +18,10 @@ class CategoryAttributeService:
         db: AsyncSession,
         category_id: uuid.UUID,
     ):
-        category = await self.category_repository.get_by_id(
-            db,
-            category_id,
-        )
-
-        if not category:
+        root_id = await category_root_id(db, category_id)
+        if root_id is None:
             return None
-
-        return await self.repository.get_attributes_by_category(
-            db,
-            category_id,
-        )
+        return await self.repository.get_attributes_by_category(db, root_id)
 
     async def add_attribute(
         self,
@@ -38,13 +29,11 @@ class CategoryAttributeService:
         category_id: uuid.UUID,
         attribute_id: uuid.UUID,
     ):
-        category = await self.category_repository.get_by_id(
-            db,
-            category_id,
-        )
-
-        if not category:
+        root_id = await category_root_id(db, category_id)
+        if root_id is None:
             return "category_not_found"
+        if root_id != category_id:
+            raise HTTPException(409, "Assign attributes to the main category; subcategories inherit them.")
 
         attribute = await self.attribute_repository.get_by_id(
             db,
@@ -79,6 +68,11 @@ class CategoryAttributeService:
         category_id: uuid.UUID,
         attribute_id: uuid.UUID,
     ):
+        root_id = await category_root_id(db, category_id)
+        if root_id is None:
+            return None
+        if root_id != category_id:
+            raise HTTPException(409, "Manage inherited attributes on the main category.")
         relationship = await self.repository.get_relationship(
             db,
             category_id,
@@ -90,9 +84,15 @@ class CategoryAttributeService:
 
         await reject_if(
             db,
-            """select exists(select from variant_attributes a
+            """with recursive descendants as (
+                select category_id from categories where category_id=:category
+                union select c.category_id from categories c
+                join descendants d on c.parent_category_id=d.category_id
+            )
+            select exists(select from variant_attributes a
             join product_variants v on v.product_variant_id=a.variant join products p using(product_id)
-            where p.category_id=:category and a.attribute=:attribute)""",
+            join descendants d using(category_id)
+            where a.attribute=:attribute)""",
             "An existing variant still uses this attribute.",
             category=category_id,
             attribute=attribute_id,
