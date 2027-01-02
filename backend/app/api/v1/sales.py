@@ -45,8 +45,8 @@ Document = Annotated[UUID, Depends(sale_document)]
 
 @router.get("/catalog")
 async def catalog(db: SalesSession):
-    # Project just the sales fields. Supplier costs and purchase mappings never
-    # leave the database via this endpoint.
+    # Checkout remains restricted to sell-enabled units. The inventory view
+    # exposes all configured units, including purchase prices.
     rows = await db.execute(
         text("""
         select i.inventory_item_id, i.stock_unit_id, p.product_id, p.name,
@@ -55,7 +55,7 @@ async def catalog(db: SalesSession):
             and count(m.unit_id)>0 as is_active,
           coalesce(jsonb_agg(jsonb_build_object(
             'unit_id',u.unit_id,'name',m.name,'symbol',m.symbol,
-            'selling_price',u.selling_price::text,'can_sell',true,'is_active',true)
+            'purchase_price',u.purchase_price::text,'selling_price',u.selling_price::text,'can_sell',true,'is_active',true)
             order by m.name) filter (where m.unit_id is not null),'[]'::jsonb) as units,
           stock.name as stock_name, stock.symbol as stock_symbol
         from inventory_items i
@@ -75,6 +75,43 @@ async def catalog(db: SalesSession):
                       where l.inventory_item_id=i.inventory_item_id and t.transaction_type in ('SALE','CUSTOMER_RETURN'))
         group by i.inventory_item_id,p.product_id,labels.label,s.current_stock,stock.unit_id
         order by p.name,labels.label
+    """)
+    )
+    return [dict(row) for row in rows.mappings()]
+
+
+@router.get("/inventory")
+async def inventory_status(db: SalesSession):
+    """Read every configured stock item, including inactive and purchase-only units."""
+    rows = await db.execute(
+        text("""
+        select i.inventory_item_id,p.product_id,p.name,p.brand,c.name as category,
+          i.product_variant_id,labels.label,s.current_stock::text as current_stock,
+          i.is_active as inventory_active,p.is_active as product_active,
+          c.is_active as category_active,stock.is_active as stock_unit_active,
+          stock.name as stock_name,stock.symbol as stock_symbol,
+          coalesce(jsonb_agg(jsonb_build_object(
+            'unit_id',m.unit_id,'name',m.name,'symbol',m.symbol,
+            'conversion_factor',u.conversion_factor::text,
+            'purchase_price',u.purchase_price::text,'selling_price',u.selling_price::text,
+            'can_purchase',u.can_purchase,'can_sell',u.can_sell,
+            'is_active',u.is_active,'unit_active',m.is_active)
+            order by m.name) filter(where m.unit_id is not null),'[]'::jsonb) as units
+        from inventory_items i
+        join inventory_stock_balances s using(inventory_item_id)
+        left join product_variants v on v.product_variant_id=i.product_variant_id
+        join products p on p.product_id=coalesce(i.product_id,v.product_id)
+        join categories c on c.category_id=p.category_id
+        join measurement_units stock on stock.unit_id=i.stock_unit_id
+        left join lateral (
+          select string_agg(a.name||' '||va.value,' · ' order by a.name) as label
+          from variant_attributes va join attributes a on a.attribute_id=va.attribute
+          where va.variant=i.product_variant_id
+        ) labels on true
+        left join inventory_item_units u on u.inventory_item_id=i.inventory_item_id
+        left join measurement_units m on m.unit_id=u.unit_id
+        group by i.inventory_item_id,p.product_id,c.category_id,labels.label,s.current_stock,stock.unit_id
+        order by p.name,p.brand,labels.label,i.inventory_item_id
     """)
     )
     return [dict(row) for row in rows.mappings()]

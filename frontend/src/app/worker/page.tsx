@@ -5,6 +5,7 @@ import { Clock3, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
 import { Brand } from "@/components/layout/sidebar";
 import { backendApi } from "@/lib/supabase/backend-api";
 import { createClient } from "@/lib/supabase/client";
+import WorkerInventory from "@/features/workers/components/worker-inventory";
 import TransactionsLiveWorkspace from "@/features/transactions/components/transactions-live-workspace";
 
 const messages = {
@@ -12,28 +13,20 @@ const messages = {
     "Waiting for manager approval",
     "Your request is with the manager. Sales will open here once approved.",
   ],
-  rejected: [
-    "Request declined",
-    "Contact your manager if you believe this was a mistake.",
-  ],
-  revoked: [
-    "Sales access revoked",
-    "Your manager has removed your sales access. Contact them for help.",
-  ],
+  rejected: ["Request declined", "Contact your manager if you believe this was a mistake."],
+  revoked: ["Sales access revoked", "Your manager has removed your sales access. Contact them for help."],
   unregistered: [
     "No worker request found",
     "Check that you used your registered email or contact your manager.",
   ],
-  offline: [
-    "Unable to check access",
-    "Reconnect and try again. You can also sign out and sign in again.",
-  ],
+  offline: ["Unable to check access", "Reconnect and try again. You can also sign out and sign in again."],
   loading: ["Checking access…", ""],
 };
 type Status = keyof typeof messages | "approved";
 
 export default function Worker() {
   const [status, setStatus] = useState<Status>("loading");
+  const [tab, setTab] = useState<"sales" | "inventory">("sales");
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const check = useCallback(async () => {
@@ -91,15 +84,22 @@ export default function Worker() {
       )}
       {status === "approved" ? (
         <div className="sales-body">
-          <TransactionsLiveWorkspace worker />
+          <nav aria-label="Worker workspace" className="worker-tabs">
+            <button aria-current={tab === "sales" ? "page" : undefined} onClick={() => setTab("sales")}>
+              Sales
+            </button>
+            <button
+              aria-current={tab === "inventory" ? "page" : undefined}
+              onClick={() => setTab("inventory")}
+            >
+              Inventory
+            </button>
+          </nav>
+          {tab === "sales" ? <TransactionsLiveWorkspace worker /> : <WorkerInventory />}
         </div>
       ) : (
         <section className="access-message" aria-live="polite">
-          {status === "pending" || status === "loading" ? (
-            <Clock3 size={32} />
-          ) : (
-            <ShieldAlert size={32} />
-          )}
+          {status === "pending" || status === "loading" ? <Clock3 size={32} /> : <ShieldAlert size={32} />}
           <h1>{messages[status][0]}</h1>
           <p>{messages[status][1]}</p>
           {status !== "loading" && (

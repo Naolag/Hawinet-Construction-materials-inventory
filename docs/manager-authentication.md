@@ -12,11 +12,11 @@ Workers sign in at `/login` and reach `/worker`. Pending, rejected and revoked w
 
 | Capability | Approved worker | Manager |
 | --- | --- | --- |
-| Browse sellable inventory, selling prices and stock | Yes | Yes |
+| Browse all inventory, purchase/selling prices, stock and unit status | Yes | Yes |
 | View shop-wide sales history, net sales, balances and refund obligations | Yes | Yes |
 | Create, edit, cancel and post sales and customer return drafts | Yes | Yes |
 | Record payments and fully correct eligible sales with a reason | Yes | Yes |
-| Stock receipts, supplier returns, purchase prices, manual adjustments | No | Yes |
+| Create or modify stock receipts, supplier returns and manual adjustments | No | Yes |
 | Manage catalog, mappings, employees, settings and full reports | No | Yes |
 
 Refunds and supplier settlements take place outside Hawinet. A customer return requires the original posted sale line. The existing stock, credit and retry checks apply to both roles.
@@ -32,7 +32,7 @@ Refunds and supplier settlements take place outside Hawinet. A customer return r
 
 ## API boundary
 
-FastAPI verifies bearer tokens through Supabase Auth. Manager routes require trusted app metadata. The signed-in account endpoint `GET /api/v1/account/access` exposes only the caller’s worker status. The manager endpoints are `GET /api/v1/workers`, `GET /api/v1/workers/pending-count` and `PATCH /api/v1/workers/{user_id}`. The worker API under `/api/v1/sales` accepts only sales and customer returns and checks the stored document type on reads and mutations. The public process health endpoint remains `/health`.
+FastAPI verifies bearer tokens through Supabase Auth. Manager routes require trusted app metadata. The signed-in account endpoint `GET /api/v1/account/access` exposes only the caller’s worker status. The manager endpoints are `GET /api/v1/workers`, `GET /api/v1/workers/pending-count` and `PATCH /api/v1/workers/{user_id}`. The read-only worker inventory endpoint `GET /api/v1/sales/inventory` returns every configured inventory item and unit, including inactive or purchase-only items and both prices. The worker API under `/api/v1/sales` accepts only sales and customer returns and checks the stored document type on reads and mutations. The public process health endpoint remains `/health`.
 
 ## Local verification
 

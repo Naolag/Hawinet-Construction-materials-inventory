@@ -1,7 +1,6 @@
 """Isolated end-to-end HTTP permissions, Auth trigger and sales lifecycle."""
 
 import asyncio
-import json
 import os
 from decimal import Decimal
 from pathlib import Path
@@ -99,6 +98,7 @@ async def scenario(uri, monkeypatch):
                 assert (await client.get("sales/catalog")).status_code == 401
                 assert (await call("GET", "account/access"))["status"] == "pending"
                 await call("GET", "sales/catalog", 403)
+                await call("GET", "sales/inventory", 403)
                 await call("GET", "workers", 403)
                 await call("GET", "workers/pending-count", 403)
                 assert await call("GET", "workers/pending-count", role="manager") == {
@@ -115,6 +115,7 @@ async def scenario(uri, monkeypatch):
                 ] == "Ada"
                 await decide("rejected", 0)
                 await call("GET", "sales/catalog", 403)
+                await call("GET", "sales/inventory", 403)
                 await decide("approved", 0, 409)
                 await decide("approved", 1)
                 assert await call("GET", "workers/pending-count", role="manager") == {
@@ -194,8 +195,59 @@ async def scenario(uri, monkeypatch):
                     await call("POST", "sales/submit", 422, doc(kind))
                     await call("POST", "inventory/submit", 403, doc(kind))
                 catalog = await call("GET", "sales/catalog")
-                assert "purchase" not in json.dumps(catalog)
+                assert Decimal(catalog[0]["units"][0]["purchase_price"]) == Decimal(
+                    "3.25"
+                )
                 assert Decimal(catalog[0]["units"][0]["selling_price"]) == 7
+                supply_product = await create(
+                    "products", name="Supply only", category_id=cat["category_id"]
+                )
+                supply = await create(
+                    "inventory/items",
+                    product_id=supply_product["product_id"],
+                    stock_unit_id=str(unit),
+                    units=[
+                        {
+                            "unit_id": str(unit),
+                            "conversion_factor": 1,
+                            "can_purchase": True,
+                            "can_sell": False,
+                            "purchase_price": "2.50",
+                        }
+                    ],
+                )
+                all_stock = await call("GET", "sales/inventory")
+                assert len(all_stock) == 2
+                supply_view = next(
+                    r
+                    for r in all_stock
+                    if r["inventory_item_id"] == supply["inventory_item_id"]
+                )
+                assert supply_view["units"][0]["can_sell"] is False
+                assert Decimal(supply_view["units"][0]["purchase_price"]) == Decimal(
+                    "2.50"
+                )
+                assert Decimal(supply_view["current_stock"]) == 0
+                await call(
+                    "PATCH",
+                    "inventory/items/" + supply["inventory_item_id"] + "/status",
+                    403,
+                    {"is_active": False},
+                )
+                await call(
+                    "PATCH",
+                    "inventory/items/"
+                    + item["inventory_item_id"]
+                    + "/units/"
+                    + item["units"][0]["inventory_item_unit_id"],
+                    403,
+                    {"purchase_price": "1"},
+                )
+                await call("POST", "sales/inventory", 405, {})
+                assert all(
+                    r["inventory_item_id"] != supply["inventory_item_id"]
+                    for r in await call("GET", "sales/catalog")
+                )
                 draft = await call("POST", "sales/submit", 201, doc(post=False))
                 path = "sales/transactions/" + draft["inventory_transaction_id"]
                 await call("PATCH", path, 200, {"reference_number": "test"})
@@ -246,6 +298,7 @@ async def scenario(uri, monkeypatch):
                     worker,
                 )
                 await call("GET", "sales/catalog", 403)
+                await call("GET", "sales/inventory", 403)
                 identities["worker"]["email"] = "changed@example.test"
                 assert (await call("GET", "account/access"))["status"] == "pending"
         finally:
