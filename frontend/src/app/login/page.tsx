@@ -35,12 +35,10 @@ async function LoginPageContent({
             to the frontend environment, then restart the app.
           </p>
         )}
-        {signup && (
+        {signup === "pending" && (
           <p role="status" className="access-notice">
-            {signup === "confirm"
-              ? "Check your email for a confirmation link before signing in. "
-              : ""}
-            A manager must approve your account before you can access sales.
+            Account created. Sign in to check your approval status. A manager must
+            approve your account before you can access sales.
           </p>
         )}
         <LoginForm />

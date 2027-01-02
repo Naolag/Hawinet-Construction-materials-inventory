@@ -19,7 +19,7 @@ export default function Signup() {
     setBusy(true);
     setError("");
     try {
-      // Sign-up never installs an app session, including when Auth auto-confirms.
+      // Registration never installs an app session. Workers sign in separately.
       const auth = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
@@ -28,7 +28,6 @@ export default function Signup() {
             persistSession: false,
             autoRefreshToken: false,
             detectSessionInUrl: false,
-            flowType: "pkce",
           },
         },
       ).auth;
@@ -37,7 +36,6 @@ export default function Signup() {
         password,
         options: {
           data: { full_name: name, hawinet_signup: "worker" },
-          emailRedirectTo: window.location.origin + "/login",
         },
       });
       if (error) {
@@ -48,9 +46,11 @@ export default function Signup() {
         );
         return;
       }
-      window.location.replace(
-        data.session ? "/login?signup=pending" : "/login?signup=confirm",
-      );
+      if (!data.session) {
+        setError("Account sign-up could not be activated. If you already registered, sign in. Otherwise contact your manager.");
+        return;
+      }
+      window.location.replace("/login?signup=pending");
     } catch {
       setError("Could not reach sign-up. Please try again.");
     } finally {

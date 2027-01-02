@@ -26,7 +26,7 @@ export default function LoginForm() {
       if (signInError) {
         setError(
           signInError.code === "email_not_confirmed"
-            ? "Confirm your email first, then sign in."
+            ? "Your account is not activated. Contact your manager."
             : "Sign in failed. Check your email and password, then try again.",
         );
         return;
