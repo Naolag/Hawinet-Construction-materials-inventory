@@ -3,8 +3,8 @@
 Hawinet is an inventory-management workspace for a construction-material shop.
 
 ## Repository layout
-- `backend/` — the existing FastAPI application and tests, relocated without editing their source contents.
-- `frontend/` — Next.js App Router visual prototype recreated from the Framer workspace.
+- `backend/` — FastAPI application and integration tests.
+- `frontend/` — Next.js manager and worker workspaces.
 - `docs/` — design system, page specifications, business rules, API handoff and architecture notes.
 
 ## Frontend
@@ -13,9 +13,9 @@ cd frontend
 npm install
 npm run dev
 ```
-Workspace data is still a visual prototype with local state; it does not call the backend, connect to inventory tables, or perform real stock movements. Manager sign-in uses Supabase Auth.
+The connected workspaces use Supabase Auth and the FastAPI inventory ledger. Workers register at `/signup`, sign in at `/login` and use `/worker` after a manager approves them at `/employees`.
 
-See [`docs/manager-authentication.md`](docs/manager-authentication.md) for the Supabase configuration and first manager account setup.
+See [`docs/manager-authentication.md`](docs/manager-authentication.md) for the Supabase configuration, manager provisioning, worker permissions and release checks.
 
 ## Backend
-The original FastAPI source and tests are under `backend/app` and `backend/tests`. Their contents are preserved. See `backend/README.md` for setup notes.
+FastAPI source and tests are under `backend/app` and `backend/tests`. See `backend/README.md` for setup notes.

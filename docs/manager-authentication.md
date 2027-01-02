@@ -1,30 +1,39 @@
-# Manager authentication
+# Manager and worker access
 
-The frontend uses Supabase Auth email and password sign-in. Workspace pages require a verified Supabase session whose trusted `app_metadata.role` is `manager`. The FastAPI `/api/v1` router applies the same manager rule to every API route. Missing or invalid credentials return `401`; an account without the manager role returns `403` from the API and is sent to `/unauthorized` in the frontend.
+## Sign up and review
 
-The role is read from `app_metadata`, which users cannot change through the normal account update flow. The app does not provide public sign-up, role assignment, or worker access. Worker permissions remain a separate design task.
+Workers use the Sign up link on `/login`. The form at `/signup` requests a name, email and password. After signup the browser returns to sign-in, including when Supabase issues a session immediately. If email confirmation is enabled, workers confirm their email before signing in. Confirmation and manager approval are independent.
 
-## Configure the applications
+A tagged Supabase Auth registration creates a pending record even when the user has no session. The manager dashboard shows the pending count. Employee Management at `/employees` lists names, emails, request dates, and current decisions. Verify the person and email before granting access. Managers can approve, reject, revoke or restore access. Each change stores the latest actor and timestamp. A stale review returns HTTP 409. Changing the account email resets access to pending.
 
-Copy each `.env.example` to the corresponding local environment file and fill in the same Supabase project URL and publishable key:
+Workers sign in at `/login` and reach `/worker`. Pending, rejected and revoked workers see their status and can sign out. The page checks again on focus, on request and every 30 seconds while visible. The API looks up approval on every request. A worker whose approval was revoked cannot post a new sale using an existing session.
 
-- Frontend: `frontend/.env.local` with `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-- Backend: `backend/.env` with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`, in addition to the existing `DATABASE_URL`.
-- Backend: set `CORS_ALLOWED_ORIGINS` to the comma-separated origins that host the frontend. Keep the localhost origins for local development; add the deployed frontend origin for production.
+## Permissions
 
-The publishable key (or the older `anon` key) is intended for client applications. Do not put a Supabase `service_role` key in either application environment. The browser never receives the backend database URL.
+| Capability | Approved worker | Manager |
+| --- | --- | --- |
+| Browse all inventory, purchase/selling prices, stock and unit status | Yes | Yes |
+| View shop-wide sales history, net sales, balances and refund obligations | Yes | Yes |
+| Create, edit, cancel and post sales and customer return drafts | Yes | Yes |
+| Record payments and fully correct eligible sales with a reason | Yes | Yes |
+| Create or modify stock receipts, supplier returns and manual adjustments | No | Yes |
+| Manage catalog, mappings, employees, settings and full reports | No | Yes |
 
-## Provision the first manager
+Refunds and supplier settlements take place outside Hawinet. A customer return requires the original posted sale line. The existing stock, credit and retry checks apply to both roles.
 
-The connected Supabase Auth project had no users when this implementation was started. Create the manager account through a trusted administrator process, then set its `app_metadata.role` to `manager` using the Supabase Auth Admin API from a trusted server or administrative environment. Do not set this role in `user_metadata`, from the browser, or through a public endpoint. Keep any service-role credential in that trusted environment only.
+## Deployment
 
-After provisioning the manager and configuring both apps, restart the backend and frontend. Visit `/login`, sign in with the manager credentials, then call the API with the session access token as `Authorization: Bearer <access-token>`.
+1. Install the two inventory migrations described in [inventory integrity](operations/inventory-integrity.md) before releasing the sales API. Production needs Supabase Auth and its existing `auth.users` table.
+2. Apply `supabase/migrations/20270102110000_worker_access.sql` transactionally as the database owner before making signup available. It installs a trigger on Auth inserts and email changes, plus a protected approval table. No existing accounts are enrolled retroactively. Test Auth registration before exposing signup. The API database role needs access to the table and must be able to operate under its row security configuration. Never grant table access to browser roles.
+3. Configure Supabase email/password signup and the approved login redirect URL for each frontend origin, including `https://hawinet-live.vercel.app/login` for production. Verify confirmation delivery and rate limits in the intended environment. The display name is provided by the applicant. The trigger never reads a requested role or approval status.
+4. Configure the frontend with `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `NEXT_PUBLIC_API_BASE_URL`. Configure FastAPI with `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `DATABASE_URL` and `CORS_ALLOWED_ORIGINS`. Keep privileged keys and database credentials out of the browser.
+5. Deploy FastAPI before the frontend. Keep manager provisioning in a trusted Supabase administrative environment using `app_metadata.role=manager`. The signup form cannot grant manager permissions.
+6. Verify login, the dashboard count, pending status, approval, a sales read and revocation in separate sessions. Use a test database for stock movements. To withdraw this feature, restore the prior apps before removing the signup trigger. Preserve the access decisions for reconciliation.
 
-## Checks and limits
+## API boundary
 
-- `/health` remains public for availability checks. Every route under `/api/v1` requires manager authentication.
-- The frontend refreshes and verifies sessions with Supabase before serving protected workspace pages.
-- The backend asks Supabase Auth to verify each bearer token and reads the returned `app_metadata`; it does not trust a role supplied in a request body or header.
-- Auth configuration is fail-closed. If the backend has no Supabase URL or publishable key, protected API requests return `503`.
-- No database schema or existing database record is changed by this feature.
-- The current backend database connection still uses its configured database role. This application-level manager gate does not change PostgreSQL grants or RLS policies.
+FastAPI verifies bearer tokens through Supabase Auth. Manager routes require trusted app metadata. The signed-in account endpoint `GET /api/v1/account/access` exposes only the caller’s worker status. The manager endpoints are `GET /api/v1/workers`, `GET /api/v1/workers/pending-count` and `PATCH /api/v1/workers/{user_id}`. The read-only worker inventory endpoint `GET /api/v1/sales/inventory` returns every configured inventory item and unit, including inactive or purchase-only items and both prices. The worker API under `/api/v1/sales` accepts only sales and customer returns and checks the stored document type on reads and mutations. The public process health endpoint remains `/health`.
+
+## Local verification
+
+Use the disposable PostgreSQL setup in the inventory guide. With the same test URL, run `python -m pytest -q tests/test_worker_sales.py` from the backend. The test creates and removes a separate database and uses a local stand-in for Supabase Auth. It requires CREATEDB and permission to create test roles. Never run the fixtures on a hosted database.

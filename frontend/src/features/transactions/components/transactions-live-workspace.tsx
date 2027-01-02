@@ -44,7 +44,11 @@ type Transaction = {
   balance_due: string | null;
 };
 type Product = { product_id: string; name: string | null };
-type Variant = { product_variant_id: string; product_id: string; label: string | null };
+type Variant = {
+  product_variant_id: string;
+  product_id: string;
+  label: string | null;
+};
 type Unit = { unit_id: string; name: string; symbol: string };
 type ItemUnit = {
   inventory_item_unit_id: string;
@@ -89,7 +93,28 @@ const field: React.CSSProperties = {
   font: "inherit",
 };
 
-export default function TransactionsLiveWorkspace() {
+type SalesItem = InventoryItem &
+  Product & {
+    label: string | null;
+    stock_name: string;
+    stock_symbol: string;
+    units: (ItemUnit & Unit)[];
+  };
+type Totals = {
+  net: string;
+  gross: string;
+  credits: string;
+  receivable: string;
+  refund_due: string;
+};
+const money = new Intl.NumberFormat("en-ET", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 6,
+});
+export default function TransactionsLiveWorkspace({ worker = false }: { worker?: boolean }) {
+  const base = worker ? "/sales" : "/inventory";
+  const [totals, setTotals] = useState<Totals | null>(null);
+  const choices = worker ? types.filter((t) => t.value === "SALE" || t.value === "CUSTOMER_RETURN") : types;
   const [rows, setRows] = useState<Transaction[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -99,11 +124,17 @@ export default function TransactionsLiveWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [type, setType] = useState<TxType>("RECEIPT");
+  const [type, setType] = useState<TxType>(worker ? "SALE" : "RECEIPT");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<LineForm[]>([
-    { inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" },
+    {
+      inventory_item_id: "",
+      unit_id: "",
+      quantity: "",
+      unit_price: "",
+      original_transaction_item_id: "",
+    },
   ]);
   const [payment, setPayment] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("Cash");
@@ -113,10 +144,10 @@ export default function TransactionsLiveWorkspace() {
   const isReturn = type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN";
   const [draftOpen, setDraftOpen] = useState(false);
 
-  async function history() {
+  async function history(base: string) {
     const documents: Transaction[] = [];
     for (let offset = 0; ; offset += 100) {
-      const batch = await backendApi<Transaction[]>("/inventory/transactions?limit=100&offset=" + offset);
+      const batch = await backendApi<Transaction[]>(base + "/transactions?limit=100&offset=" + offset);
       documents.push(...batch);
       if (batch.length < 100)
         return Array.from(new Map(documents.map((row) => [row.inventory_transaction_id, row])).values());
@@ -126,8 +157,43 @@ export default function TransactionsLiveWorkspace() {
     setLoading(true);
     setError("");
     try {
+      if (worker) {
+        const [documents, catalog, summary] = await Promise.all([
+          history(base),
+          backendApi<SalesItem[]>("/sales/catalog"),
+          backendApi<Totals>("/sales/summary"),
+        ]);
+        setRows(documents);
+        setItems(catalog);
+        setProducts(catalog);
+        setTotals(summary);
+        setUnits(
+          catalog.flatMap((item) => [
+            {
+              unit_id: item.stock_unit_id,
+              name: item.stock_name,
+              symbol: item.stock_symbol,
+            },
+            ...item.units,
+          ]),
+        );
+        setVariants(
+          catalog.flatMap((item) =>
+            item.product_variant_id
+              ? [
+                  {
+                    product_variant_id: item.product_variant_id,
+                    product_id: item.product_id,
+                    label: item.label,
+                  },
+                ]
+              : [],
+          ),
+        );
+        return;
+      }
       const [txRows, inventoryRows, productRows, unitRows] = await Promise.all([
-        history(),
+        history(base),
         backendApi<InventoryItem[]>("/inventory/items"),
         backendApi<Product[]>("/products"),
         backendApi<Unit[]>("/measurement-units"),
@@ -143,7 +209,7 @@ export default function TransactionsLiveWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [worker, base]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -202,7 +268,7 @@ export default function TransactionsLiveWorkspace() {
     if (!window.confirm("Cancel this draft? No stock will move.")) return;
     setBusy(true);
     try {
-      await backendApi("/inventory/transactions/" + id, { method: "DELETE" });
+      await backendApi(base + "/transactions/" + id, { method: "DELETE" });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not cancel draft.");
@@ -212,12 +278,18 @@ export default function TransactionsLiveWorkspace() {
   }
   function openNew() {
     setEditing("");
-    setType("RECEIPT");
+    setType(worker ? "SALE" : "RECEIPT");
     setReference("");
     setNotes("");
     setPayment("");
     setLines([
-      { inventory_item_id: "", unit_id: "", quantity: "", unit_price: "", original_transaction_item_id: "" },
+      {
+        inventory_item_id: "",
+        unit_id: "",
+        quantity: "",
+        unit_price: "",
+        original_transaction_item_id: "",
+      },
     ]);
     setError("");
     setDraftOpen(true);
@@ -260,12 +332,12 @@ export default function TransactionsLiveWorkspace() {
         })),
       };
       if (editing) {
-        await backendApi("/inventory/transactions/" + editing, {
+        await backendApi(base + "/transactions/" + editing, {
           method: "PATCH",
           body: JSON.stringify(body),
         });
       } else {
-        await submitOnce("/inventory/submit", {
+        await submitOnce(base + "/submit", {
           ...body,
           transaction_type: type,
           post,
@@ -287,7 +359,7 @@ export default function TransactionsLiveWorkspace() {
     setBusy(true);
     setError("");
     try {
-      await backendApi(`/inventory/transactions/${id}/post`, { method: "POST" });
+      await backendApi(`${base}/transactions/${id}/post`, { method: "POST" });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post transaction.");
@@ -308,7 +380,7 @@ export default function TransactionsLiveWorkspace() {
     setBusy(true);
     setError("");
     try {
-      await submitOnce("/inventory/transactions/" + row.inventory_transaction_id + "/reverse", {
+      await submitOnce(base + "/transactions/" + row.inventory_transaction_id + "/reverse", {
         reason: reason.trim(),
       });
       setDetails(null);
@@ -332,7 +404,7 @@ export default function TransactionsLiveWorkspace() {
     setBusy(true);
     setError("");
     try {
-      await submitOnce(`/inventory/transactions/${row.inventory_transaction_id}/payments`, {
+      await submitOnce(`${base}/transactions/${row.inventory_transaction_id}/payments`, {
         amount: amount.trim(),
         payment_method: method,
       });
@@ -357,17 +429,59 @@ export default function TransactionsLiveWorkspace() {
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Transactions</h1>
-          <p style={{ color: "#64748b" }}>Open a document to review its history or correct a posting.</p>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>{worker ? "Sales" : "Transactions"}</h1>
+          <p style={{ color: "#64748b" }}>
+            {worker
+              ? "Record sales, collect payments and process customer returns."
+              : "Open a document to review its history or correct a posting."}
+          </p>
         </div>
-        <button onClick={openNew}>New Transaction</button>
+        <div className="sales-actions">
+          {worker && (
+            <button disabled={loading || busy} onClick={() => void load()}>
+              Refresh
+            </button>
+          )}
+          {worker && (
+            <button
+              disabled={loading || busy}
+              onClick={() => {
+                openNew();
+                setType("CUSTOMER_RETURN");
+              }}
+            >
+              Customer return
+            </button>
+          )}
+          <button className={worker ? "new-sale" : undefined} onClick={openNew}>
+            {worker ? "New sale" : "New Transaction"}
+          </button>
+        </div>
       </header>
+      {worker && totals && (
+        <section className="sales-totals" aria-label="All posted sales">
+          {(
+            [
+              ["Gross sales", "gross"],
+              ["Customer returns", "credits"],
+              ["Net sales", "net"],
+              ["Balance due", "receivable"],
+              ["Refunds before settlement", "refund_due"],
+            ] as const
+          ).map(([label, key]) => (
+            <article key={key}>
+              <span>{label}</span>
+              <strong>ETB {money.format(Number(totals[key]))}</strong>
+            </article>
+          ))}
+        </section>
+      )}
       {error && (
         <p role="alert" style={{ color: "#991b1b", background: "#fef2f2", padding: 12 }}>
           {error}
         </p>
       )}
-      {items.some(incomplete) && (
+      {!worker && items.some(incomplete) && (
         <p role="status">
           Some variants need attributes. Complete them in <a href="/products">Products</a> and check their
           stock units before trading.
@@ -375,12 +489,17 @@ export default function TransactionsLiveWorkspace() {
       )}
       <input
         style={{ ...field, maxWidth: 420, margin: "0 0 14px" }}
-        placeholder="Search transactions"
+        placeholder={worker ? "Search sales and returns" : "Search transactions"}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       <section
-        style={{ border: "1px solid #e2e8f0", borderRadius: 12, background: "white", overflow: "auto" }}
+        style={{
+          border: "1px solid #e2e8f0",
+          borderRadius: 12,
+          background: "white",
+          overflow: "auto",
+        }}
       >
         {loading ? (
           <p style={{ padding: 18 }}>Loading transactions…</p>
@@ -392,7 +511,11 @@ export default function TransactionsLiveWorkspace() {
                   (label) => (
                     <th
                       key={label}
-                      style={{ padding: 12, textAlign: "left", borderBottom: "1px solid #e2e8f0" }}
+                      style={{
+                        padding: 12,
+                        textAlign: "left",
+                        borderBottom: "1px solid #e2e8f0",
+                      }}
                     >
                       {label}
                     </th>
@@ -401,6 +524,15 @@ export default function TransactionsLiveWorkspace() {
               </tr>
             </thead>
             <tbody>
+              {worker && !filtered.length && (
+                <tr>
+                  <td colSpan={9} className="sales-empty">
+                    {query
+                      ? "No matching sales or returns."
+                      : "No sales yet. Select New sale to get started."}
+                  </td>
+                </tr>
+              )}
               {filtered.map((row) => (
                 <tr key={row.inventory_transaction_id}>
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
@@ -426,7 +558,13 @@ export default function TransactionsLiveWorkspace() {
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
                     {row.status === "VOID" ? "Cancelled" : row.status}
                   </td>
-                  <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>
+                  <td
+                    style={{
+                      padding: 12,
+                      borderBottom: "1px solid #f1f5f9",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     <button
                       disabled={busy}
                       onClick={() => {
@@ -497,7 +635,13 @@ export default function TransactionsLiveWorkspace() {
               overflowWrap: "anywhere",
             }}
           >
-            <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <header
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
               <h2>
                 {types.find((t) => t.value === details.transaction_type)?.label} ·{" "}
                 {details.reference_number || details.inventory_transaction_id.slice(0, 8)}
@@ -549,7 +693,13 @@ export default function TransactionsLiveWorkspace() {
               details.items.every(
                 (l) => l.returnable_stock === null || l.returnable_stock === l.stock_quantity,
               ) && (
-                <div style={{ borderTop: "1px solid #cbd5e1", marginTop: 16, paddingTop: 12 }}>
+                <div
+                  style={{
+                    borderTop: "1px solid #cbd5e1",
+                    marginTop: 16,
+                    paddingTop: 12,
+                  }}
+                >
                   <h3>Reverse full document</h3>
                   <p>
                     Posts the opposite stock movement and keeps the original. Any refund must be handled
@@ -609,7 +759,15 @@ export default function TransactionsLiveWorkspace() {
               padding: 20,
             }}
           >
-            <h2>{editing ? "Edit draft" : "New transaction"}</h2>
+            <h2>
+              {editing
+                ? "Edit draft"
+                : worker
+                  ? isReturn
+                    ? "Customer return"
+                    : "New sale"
+                  : "New transaction"}
+            </h2>
             {error && <p role="alert">{error}</p>}
             <label>
               Type
@@ -631,7 +789,7 @@ export default function TransactionsLiveWorkspace() {
                   setPayment("");
                 }}
               >
-                {types.map((entry) => (
+                {choices.map((entry) => (
                   <option key={entry.value} value={entry.value}>
                     {entry.label}
                   </option>
@@ -665,7 +823,12 @@ export default function TransactionsLiveWorkspace() {
               return (
                 <fieldset
                   key={index}
-                  style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 12, marginTop: 14 }}
+                  style={{
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 10,
+                    padding: 12,
+                    marginTop: 14,
+                  }}
                 >
                   <legend>Item {index + 1}</legend>
                   <label>
@@ -677,6 +840,7 @@ export default function TransactionsLiveWorkspace() {
                         updateLine(index, {
                           inventory_item_id: event.target.value,
                           unit_id: "",
+                          unit_price: "",
                           original_transaction_item_id: "",
                         })
                       }
@@ -691,6 +855,7 @@ export default function TransactionsLiveWorkspace() {
                             value={item.inventory_item_id}
                           >
                             {itemName(item)} · stock {item.current_stock}
+                            {worker ? " " + (unitById.get(item.stock_unit_id) ?? "") : ""}
                           </option>
                         ))}
                     </select>
@@ -700,7 +865,18 @@ export default function TransactionsLiveWorkspace() {
                     <select
                       style={field}
                       value={line.unit_id}
-                      onChange={(event) => updateLine(index, { unit_id: event.target.value })}
+                      onChange={(event) =>
+                        updateLine(index, {
+                          unit_id: event.target.value,
+                          ...(worker
+                            ? {
+                                unit_price:
+                                  validUnits.find((u) => u.unit_id === event.target.value)?.selling_price ??
+                                  "",
+                              }
+                            : {}),
+                        })
+                      }
                     >
                       <option value="">Choose configured unit</option>
                       {validUnits.map((unit) => (
@@ -741,7 +917,9 @@ export default function TransactionsLiveWorkspace() {
                         style={field}
                         value={line.original_transaction_item_id}
                         onChange={(event) =>
-                          updateLine(index, { original_transaction_item_id: event.target.value })
+                          updateLine(index, {
+                            original_transaction_item_id: event.target.value,
+                          })
                         }
                       >
                         <option value="">Select original item</option>
@@ -811,14 +989,21 @@ export default function TransactionsLiveWorkspace() {
                 </label>
               </>
             )}
-            <div style={{ display: "flex", justifyContent: "end", gap: 8, marginTop: 18 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "end",
+                gap: 8,
+                marginTop: 18,
+              }}
+            >
               <button onClick={() => setDraftOpen(false)}>Cancel</button>
               <button disabled={busy} onClick={() => void create(false)}>
                 Save Draft
               </button>
               {!editing && (
                 <button disabled={busy} onClick={() => void create(true)}>
-                  {busy ? "Saving…" : "Post Transaction"}
+                  {busy ? "Saving…" : worker ? (isReturn ? "Post return" : "Post sale") : "Post Transaction"}
                 </button>
               )}
             </div>

@@ -1,7 +1,7 @@
 import asyncio
 import http.client
 import json
-from typing import Any
+from typing import Annotated, Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -9,7 +9,6 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import settings
-
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -65,17 +64,23 @@ def _fetch_supabase_user(access_token: str) -> dict[str, Any]:
     return user
 
 
-async def require_manager(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+async def require_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
 ) -> dict[str, Any]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="A valid manager sign-in is required.",
+            detail="A valid sign-in is required.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     user = await asyncio.to_thread(_fetch_supabase_user, credentials.credentials)
+    return user
+
+
+async def require_manager(
+    user: Annotated[dict, Depends(require_user)],
+) -> dict[str, Any]:
     app_metadata = user.get("app_metadata")
     if not isinstance(app_metadata, dict) or app_metadata.get("role") != "manager":
         raise HTTPException(
