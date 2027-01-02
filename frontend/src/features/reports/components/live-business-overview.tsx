@@ -78,7 +78,7 @@ export default function LiveBusinessOverview({ report = false }: { report?: bool
     return productById.get(productId ?? "")?.name ?? "Product";
   };
   return (
-    <main style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
+    <main className="demo-live-workspace" style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
       <header
         style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}
       >

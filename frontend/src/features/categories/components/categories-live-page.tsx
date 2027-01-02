@@ -112,7 +112,7 @@ export default function CategoriesLivePage() {
     `${category.name} ${category.description ?? ""}`.toLowerCase().includes(query.toLowerCase()),
   );
   return (
-    <main style={{ maxWidth: 1100, margin: "0 auto", color: "#1e293b" }}>
+    <main className="demo-live-workspace" style={{ maxWidth: 1100, margin: "0 auto", color: "#1e293b" }}>
       <header
         style={{
           display: "flex",
@@ -127,7 +127,7 @@ export default function CategoriesLivePage() {
           <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Categories</h1>
           <p style={{ color: "#64748b" }}>Category records and attribute assignments from the backend.</p>
         </div>
-        <button onClick={() => open()}>Add Category</button>
+        <button className="live-primary" onClick={() => open()}>Add Category</button>
       </header>
       {error && (
         <p role="alert" style={{ color: "#991b1b" }}>

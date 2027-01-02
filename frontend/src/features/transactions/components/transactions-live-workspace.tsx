@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PackagePlus, ShoppingCart, Undo2, Truck, TrendingUp, TrendingDown } from "lucide-react";
 import { backendApi, submitOnce } from "@/lib/supabase/backend-api";
 
 type TxType = "RECEIPT" | "SALE" | "CUSTOMER_RETURN" | "SUPPLIER_RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT";
@@ -124,6 +125,11 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [group, setGroup] = useState("All Transactions");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [showTypePicker, setShowTypePicker] = useState(false);
   const [type, setType] = useState<TxType>(worker ? "SALE" : "RECEIPT");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
@@ -237,11 +243,18 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
       ((type === "CUSTOMER_RETURN" && row.transaction_type === "SALE") ||
         (type === "SUPPLIER_RETURN" && row.transaction_type === "RECEIPT")),
   );
-  const filtered = rows.filter((row) =>
-    `${row.inventory_transaction_id} ${row.reference_number ?? ""} ${types.find((item) => item.value === row.transaction_type)?.label}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+  const groups: Record<TxType,string> = {RECEIPT:"Stock Intake",SALE:"Sales",CUSTOMER_RETURN:"Returns",SUPPLIER_RETURN:"Returns",ADJUSTMENT_IN:"Adjustments",ADJUSTMENT_OUT:"Adjustments"};
+  const groupNames=["All Transactions","Stock Intake","Sales","Returns","Adjustments"];
+  const monthKey=(value:Date|string)=>new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Addis_Ababa",year:"numeric",month:"2-digit"}).format(new Date(value));
+  const filtered = rows.filter(row=>
+    `${row.inventory_transaction_id} ${row.reference_number??""} ${types.find(t=>t.value===row.transaction_type)?.label} ${row.items.map(l=>{const item=items.find(i=>i.inventory_item_id===l.inventory_item_id);return item?itemName(item):"";}).join(" ")}`.toLowerCase().includes(query.toLowerCase()) &&
+    (worker||((group==="All Transactions"||groups[row.transaction_type]===group)&&(!statusFilter||row.status===statusFilter)&&(!dateFilter||monthKey(row.transaction_date)===monthKey(new Date()))))
   );
+  const pageSize=7,pageCount=Math.max(1,Math.ceil(filtered.length/pageSize)),currentPage=Math.min(page,pageCount);
+  const visible=worker?filtered:filtered.slice((currentPage-1)*pageSize,currentPage*pageSize);
+  const chooserIcons={RECEIPT:PackagePlus,SALE:ShoppingCart,CUSTOMER_RETURN:Undo2,SUPPLIER_RETURN:Truck,ADJUSTMENT_IN:TrendingUp,ADJUSTMENT_OUT:TrendingDown};
+  const descriptions={RECEIPT:"Record materials received from a supplier.",SALE:"Record products sold to a customer.",CUSTOMER_RETURN:"Record products returned by a customer.",SUPPLIER_RETURN:"Record products returned to a supplier.",ADJUSTMENT_IN:"Correct stock with an authorized increase.",ADJUSTMENT_OUT:"Correct stock with an authorized decrease."};
+
 
   function updateLine(index: number, patch: Partial<LineForm>) {
     setLines((current) => current.map((line, idx) => (idx === index ? { ...line, ...patch } : line)));
@@ -417,8 +430,8 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
   }
 
   return (
-    <main style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
-      <header
+    <main className={worker?undefined:"demo-live-workspace transaction-live-workspace"} style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
+      {!worker&&showTypePicker?<section className="live-type-chooser"><h2>New Transaction</h2><p>Choose the type of transaction you want to record.</p><div className="live-chooser-grid">{types.map(t=>{const Icon=chooserIcons[t.value];return <button key={t.value} onClick={()=>{setShowTypePicker(false);openNew();setType(t.value);}}><Icon size={22}/><span><strong>{t.label}</strong><small>{descriptions[t.value]}</small></span></button>;})}</div><div className="live-chooser-foot"><button onClick={()=>setShowTypePicker(false)}>Cancel</button></div></section>:<header
         style={{
           display: "flex",
           alignItems: "center",
@@ -453,11 +466,17 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
               Customer return
             </button>
           )}
-          <button className={worker ? "new-sale" : undefined} onClick={openNew}>
-            {worker ? "New sale" : "New Transaction"}
+          <button className={worker ? "new-sale" : "live-primary"} onClick={worker?openNew:()=>setShowTypePicker(true)}>
+            {worker ? "New sale" : "＋ New Transaction"}
           </button>
         </div>
-      </header>
+      </header>}
+      {!worker&&<section className="live-transaction-summary">{[
+        ["All Transactions",rows.length,"All recorded transactions"],
+        ["Receipt Transactions",rows.filter(r=>r.status==="POSTED"&&["RECEIPT","CUSTOMER_RETURN","ADJUSTMENT_IN"].includes(r.transaction_type)).length,"Receipts, customer returns & increases"],
+        ["Issue Transactions",rows.filter(r=>r.status==="POSTED"&&["SALE","SUPPLIER_RETURN","ADJUSTMENT_OUT"].includes(r.transaction_type)).length,"Sales, supplier returns & decreases"],
+        ["Drafts",rows.filter(r=>r.status==="DRAFT").length,"Awaiting posting"],
+      ].map(([label,value,note])=><article key={String(label)}><span>{label}</span><strong>{loading?"—":value}</strong><small>{note}</small></article>)}</section>}
       {worker && totals && (
         <section className="sales-totals" aria-label="All posted sales">
           {(
@@ -487,12 +506,12 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
           stock units before trading.
         </p>
       )}
-      <input
+      {worker&&<input
         style={{ ...field, maxWidth: 420, margin: "0 0 14px" }}
         placeholder={worker ? "Search sales and returns" : "Search transactions"}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-      />
+      />}
       <section
         style={{
           border: "1px solid #e2e8f0",
@@ -501,6 +520,7 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
           overflow: "auto",
         }}
       >
+        {!worker&&<><nav className="live-transaction-tabs" aria-label="Transaction groups">{groupNames.map(g=><button key={g} aria-current={group===g?"page":undefined} onClick={()=>{setGroup(g);setPage(1);}}>{g}</button>)}</nav><div className="live-table-filters"><input aria-label="Search transactions" placeholder="Search ID, product or reference…" value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/><select aria-label="Date filter" value={dateFilter} onChange={e=>{setDateFilter(e.target.value);setPage(1);}}><option value="">All dates</option><option value="month">This month</option></select><select aria-label="Status filter" value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);setPage(1);}}><option value="">All statuses</option><option value="DRAFT">Draft</option><option value="POSTED">Posted</option><option value="VOID">Cancelled</option></select><button onClick={()=>{setQuery("");setGroup("All Transactions");setDateFilter("");setStatusFilter("");setPage(1);}}>Clear</button></div></>}
         {loading ? (
           <p style={{ padding: 18 }}>Loading transactions…</p>
         ) : (
@@ -524,16 +544,14 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
               </tr>
             </thead>
             <tbody>
-              {worker && !filtered.length && (
+              {!filtered.length && (
                 <tr>
                   <td colSpan={9} className="sales-empty">
-                    {query
-                      ? "No matching sales or returns."
-                      : "No sales yet. Select New sale to get started."}
+                    {worker?(query?"No matching sales or returns.":"No sales yet. Select New sale to get started."):(rows.length?"No transactions match these filters.":"No transactions yet. Select New Transaction to get started.")}
                   </td>
                 </tr>
               )}
-              {filtered.map((row) => (
+              {visible.map((row) => (
                 <tr key={row.inventory_transaction_id}>
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
                     {new Date(row.transaction_date).toLocaleDateString(undefined, {
@@ -556,7 +574,7 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
                     {Number(row.refund_due) > 0 ? `Refund due ${row.refund_due}` : (row.balance_due ?? "—")}
                   </td>
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
-                    {row.status === "VOID" ? "Cancelled" : row.status}
+                    <span className={worker?undefined:"live-pill "+(row.status==="POSTED"?"blue":"")}>{row.status === "VOID" ? "Cancelled" : row.status}</span>
                   </td>
                   <td
                     style={{
@@ -604,6 +622,7 @@ export default function TransactionsLiveWorkspace({ worker = false }: { worker?:
             </tbody>
           </table>
         )}
+        {!worker&&<footer className="live-pagination"><span>{filtered.length?`Showing ${(currentPage-1)*pageSize+1}–${Math.min(currentPage*pageSize,filtered.length)} of ${filtered.length} transactions`:"0 transactions"}</span><div><button disabled={currentPage===1} onClick={()=>setPage(p=>p-1)}>Previous</button><span>{currentPage} / {pageCount}</span><button disabled={currentPage===pageCount} onClick={()=>setPage(p=>p+1)}>Next</button></div></footer>}
       </section>
       <p style={{ color: "#64748b", fontSize: 12 }}>
         Refunds and supplier settlements are handled outside Hawinet. Balances exclude those external

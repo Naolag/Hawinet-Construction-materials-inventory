@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { UserRoundCheck, ChevronRight } from "lucide-react";
-import LiveBusinessOverview from "@/features/reports/components/live-business-overview";
+import DashboardLivePage from "@/features/dashboard/components/dashboard-live-page";
 import { backendApi } from "@/lib/supabase/backend-api";
 
 export default function Page() {
@@ -28,8 +28,8 @@ export default function Page() {
     };
   }, []);
   return (
-    <>
-      <Link href="/employees" className="worker-inbox">
+    <DashboardLivePage approvals={
+      <Link href="/employees" className="dashboard-approval-link">
         <UserRoundCheck size={20} />
         <span aria-live="polite">
           {pending === null
@@ -40,10 +40,8 @@ export default function Page() {
                 ? "1 worker awaiting approval"
                 : pending + " workers awaiting approval"}
         </span>
-        <strong>Review workers</strong>
         <ChevronRight size={17} />
       </Link>
-      <LiveBusinessOverview />
-    </>
+    } />
   );
 }

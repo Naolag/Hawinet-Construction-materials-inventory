@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { Boxes, PackageCheck, PackageX, Layers, CircleDollarSign } from "lucide-react";
 import { backendApi } from "@/lib/supabase/backend-api";
 
 type Product = { product_id: string; name: string | null; brand: string | null; category_id: string };
@@ -44,12 +46,15 @@ export default function InventoryLivePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [modal, setModal] = useState<"new" | "unit" | "">("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [stockFilter, setStockFilter] = useState("");
+  const [modal, setModal] = useState<"new" | "unit" | "prices" | "">("");
   const [owner, setOwner] = useState("");
   const [variantId, setVariantId] = useState("");
   const [stockUnit, setStockUnit] = useState("");
   const [unitItem, setUnitItem] = useState<InventoryItem | null>(null);
   const [newUnit, setNewUnit] = useState("");
+  const [priceUnit, setPriceUnit] = useState<ItemUnit | null>(null);
   const [factor, setFactor] = useState("1");
   const [buy, setBuy] = useState("");
   const [sell, setSell] = useState("");
@@ -96,9 +101,19 @@ export default function InventoryLivePage() {
           variants.find((variant) => variant.product_variant_id === item.product_variant_id)?.product_id ??
             "",
         )?.name ?? "Variant");
-  const filtered = items.filter((item) =>
-    `${ownerName(item)} ${item.inventory_item_id}`.toLowerCase().includes(query.toLowerCase()),
+  const itemProduct = (item: InventoryItem) => productById.get(item.product_id ?? variants.find(v=>v.product_variant_id===item.product_variant_id)?.product_id ?? "");
+  const variantName = (item: InventoryItem) => variants.find(v=>v.product_variant_id===item.product_variant_id)?.label ?? (item.product_variant_id?"Incomplete variant":"Parent product");
+  const stockPrice = (item: InventoryItem) => item.units.find(u=>u.unit_id===item.stock_unit_id);
+  const money = (v: string | null | undefined) => v==null?"—":"ETB "+Number(v).toLocaleString("en-US",{maximumFractionDigits:6});
+  const filtered = items.filter(item =>
+    `${ownerName(item)} ${variantName(item)} ${itemProduct(item)?.brand??""} ${item.inventory_item_id}`.toLowerCase().includes(query.toLowerCase()) &&
+    (!categoryFilter||itemProduct(item)?.category_id===categoryFilter) &&
+    (!stockFilter||(stockFilter==="in"?item.is_active&&Number(item.current_stock)>0:stockFilter==="out"?item.is_active&&Number(item.current_stock)===0:!item.is_active))
   );
+  const activeItems=items.filter(i=>i.is_active);
+  const knownValuation=activeItems.filter(i=>stockPrice(i)?.purchase_price!=null);
+  const valuation=knownValuation.reduce((sum,i)=>sum+Number(i.current_stock)*Number(stockPrice(i)?.purchase_price),0);
+
 
   async function createItem() {
     if ((!owner && !variantId) || !stockUnit) return;
@@ -165,32 +180,24 @@ export default function InventoryLivePage() {
       setBusy(false);
     }
   }
-  async function saveUnitPrice(item: InventoryItem, unit: ItemUnit) {
-    const purchase = window.prompt("Purchase price for this unit", unit.purchase_price ?? "");
-    if (purchase === null) return;
-    const selling = window.prompt("Selling price for this unit", unit.selling_price ?? "");
-    if (selling === null) return;
-    if (
-      (purchase && (!Number.isFinite(Number(purchase)) || Number(purchase) < 0)) ||
-      (selling && (!Number.isFinite(Number(selling)) || Number(selling) < 0))
-    ) {
-      setError("Prices must be zero or greater.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await backendApi(`/inventory/items/${item.inventory_item_id}/units/${unit.inventory_item_unit_id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ purchase_price: purchase || null, selling_price: selling || null }),
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update unit prices.");
-    } finally {
-      setBusy(false);
-    }
+  function openPrices(item: InventoryItem) {
+    const unit=stockPrice(item);if(!unit)return;
+    setUnitItem(item);setPriceUnit(unit);setBuy(unit.purchase_price??"");setSell(unit.selling_price??"");setError("");setModal("prices");
   }
+  async function saveUnitPrice() {
+    if(!unitItem||!priceUnit||busy)return;
+    if ([buy,sell].some(v=>v&&(!Number.isFinite(Number(v))||Number(v)<0))) {setError("Prices must be zero or greater.");return;}
+    setBusy(true);setError("");
+    try {
+      await backendApi(`/inventory/items/${unitItem.inventory_item_id}/units/${priceUnit.inventory_item_unit_id}`, {
+        method: "PATCH", body: JSON.stringify({purchase_price:buy||null,selling_price:sell||null})
+      });
+      setModal("");setUnitItem(null);setPriceUnit(null);await load();
+    } catch(err){setError(err instanceof Error?err.message:"Could not update unit prices.");}finally{setBusy(false);}
+  }
+  function openUnit(item: InventoryItem){setUnitItem(item);setNewUnit("");setFactor("1");setBuy("");setSell("");setError("");setModal("unit");}
+  const actions=(item:InventoryItem)=><div className="im-actions live-row-actions"><button className="im-link" disabled={busy} onClick={()=>openUnit(item)}>Add unit</button><button className="im-link" disabled={busy||!stockPrice(item)} onClick={()=>openPrices(item)}>Edit prices</button><button className="im-link" disabled={busy} onClick={()=>void setActive(item)}>{item.is_active?"Deactivate":"Activate"}</button></div>;
+
 
   const selectedStockCategory =
     modal === "unit" ? unitById.get(unitItem?.stock_unit_id ?? "")?.category_id : null;
@@ -201,158 +208,31 @@ export default function InventoryLivePage() {
       (!selectedStockCategory || unit.category_id === selectedStockCategory),
   );
   return (
-    <main style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
-      <header
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 12,
-          flexWrap: "wrap",
-          marginBottom: 18,
-        }}
-      >
-        <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Inventory Management</h1>
-          <p style={{ color: "#64748b" }}>Live stock balances, item units, conversions, and prices.</p>
-        </div>
-        <button
-          onClick={() => {
-            setOwner("");
-            setVariantId("");
-            setStockUnit("");
-            setModal("new");
-          }}
-        >
-          Create Inventory Item
-        </button>
-      </header>
-      {error && (
-        <p role="alert" style={{ color: "#991b1b", padding: 12, background: "#fef2f2" }}>
-          {error}
-        </p>
-      )}
-      <section style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
-        <div style={{ padding: 14, border: "1px solid #e2e8f0", borderRadius: 10 }}>
-          Inventory items: <b>{items.length}</b>
-        </div>
-        <div style={{ padding: 14, border: "1px solid #e2e8f0", borderRadius: 10 }}>
-          Active items: <b>{items.filter((item) => item.is_active).length}</b>
-        </div>
-        <div style={{ padding: 14, border: "1px solid #e2e8f0", borderRadius: 10 }}>
-          Out of stock: <b>{items.filter((item) => Number(item.current_stock) === 0).length}</b>
-        </div>
-      </section>
-      <input
-        style={{ ...input, maxWidth: 420, marginBottom: 14 }}
-        placeholder="Search inventory items"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      <section
-        style={{ border: "1px solid #e2e8f0", borderRadius: 12, background: "white", overflow: "auto" }}
-      >
-        {loading ? (
-          <p style={{ padding: 18 }}>Loading inventory…</p>
-        ) : (
-          <table style={{ width: "100%", minWidth: 850, borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                {[
-                  "Product / variant",
-                  "Category",
-                  "Current stock",
-                  "Stock unit",
-                  "Configured units",
-                  "Status",
-                  "Actions",
-                ].map((label) => (
-                  <th
-                    key={label}
-                    style={{ textAlign: "left", padding: 12, borderBottom: "1px solid #e2e8f0" }}
-                  >
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((item) => {
-                const productId =
-                  item.product_id ??
-                  variants.find((variant) => variant.product_variant_id === item.product_variant_id)
-                    ?.product_id;
-                const product = productId ? productById.get(productId) : undefined;
-                const stockUnitData = unitById.get(item.stock_unit_id);
-                return (
-                  <tr key={item.inventory_item_id}>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
-                      {ownerName(item)}
-                      {item.product_variant_id && (
-                        <small style={{ display: "block", color: "#64748b" }}>
-                          {variants.find((v) => v.product_variant_id === item.product_variant_id)?.label ??
-                            "Incomplete variant"}
-                        </small>
-                      )}
-                    </td>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
-                      {product ? categoryById.get(product.category_id) : "—"}
-                    </td>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>{item.current_stock}</td>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
-                      {stockUnitData ? `${stockUnitData.name} (${stockUnitData.symbol})` : "—"}
-                    </td>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
-                      {item.units.filter((unit) => unit.is_active).length}
-                    </td>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9" }}>
-                      {item.is_active ? "Active" : "Inactive"}
-                    </td>
-                    <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          setUnitItem(item);
-                          setNewUnit("");
-                          setFactor("1");
-                          setBuy("");
-                          setSell("");
-                          setModal("unit");
-                        }}
-                      >
-                        Add unit
-                      </button>{" "}
-                      <button
-                        disabled={busy || !item.units.some((u) => u.unit_id === item.stock_unit_id)}
-                        onClick={() =>
-                          void saveUnitPrice(
-                            item,
-                            item.units.find((u) => u.unit_id === item.stock_unit_id)!,
-                          )
-                        }
-                      >
-                        Stock unit prices
-                      </button>{" "}
-                      <button disabled={busy} onClick={() => void setActive(item)}>
-                        {item.is_active ? "Deactivate" : "Activate"}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </section>
-      <p style={{ color: "#64748b", fontSize: 12, marginTop: 12 }}>
-        Stock balances change through posted transactions. Minimum-stock thresholds are not stored by the
-        current backend.
-      </p>
+    <div className="im-root">
+      <header className="im-head"><div><h1 className="im-title">Inventory Management</h1><p className="im-sub">Manage stock settings, current balances, measurement units and unit-specific prices.</p></div><div className="im-head-actions"><Link className="im-btn" href="/measurement-units">⚖ Measurement Units</Link><Link className="im-btn" href="/unit-conversions">⇄ Unit Conversions</Link></div></header>
+      <div className="im-overview">
+        {[
+          {icon:Boxes,value:items.length,label:"Total Items"},
+          {icon:Layers,value:activeItems.length,label:"Active Items"},
+          {icon:CircleDollarSign,value:money(String(valuation)),label:knownValuation.length===activeItems.length?"Stock at current purchase price":"Priced stock only"},
+          {icon:PackageCheck,value:activeItems.filter(i=>Number(i.current_stock)>0).length,label:"In Stock"},
+          {icon:PackageX,value:activeItems.filter(i=>Number(i.current_stock)===0).length,label:"Out of Stock"},
+        ].map(({icon:Icon,value,label})=><div key={label} className="im-overview-card"><span className="im-overview-icon purple"><Icon size={16}/></span><strong>{loading?"—":value}</strong><small>{label}</small></div>)}
+      </div>
+      {error&&!modal&&<p role="alert" className="live-error">{error}</p>}
+      <section className="im-panel">
+        <div className="im-panel-head"><div><h2 className="im-panel-title">Inventory Items</h2><p className="im-panel-sub">Stock is tracked by the parent product or each variant.</p></div><span className="im-pill active">{filtered.length} items</span></div>
+        <div className="im-tools"><input className="im-input im-search" aria-label="Search inventory items" placeholder="Search product, brand or variant…" value={query} onChange={e=>setQuery(e.target.value)}/><select className="im-select" aria-label="Category" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="">All categories</option>{categories.map(c=><option key={c.category_id} value={c.category_id}>{c.name}</option>)}</select><select className="im-select" aria-label="Stock status" value={stockFilter} onChange={e=>setStockFilter(e.target.value)}><option value="">All stock</option><option value="in">In stock</option><option value="out">Out of stock</option><option value="inactive">Inactive</option></select><button className="im-btn" onClick={()=>{setQuery("");setCategoryFilter("");setStockFilter("");}}>Clear</button><button className="im-btn primary" disabled={loading} onClick={()=>{setOwner("");setVariantId("");setStockUnit("");setError("");setModal("new");}}>Create Inventory Item</button></div>
+        {loading?<p className="im-empty" role="status">Loading inventory…</p>:!filtered.length?<p className="im-empty">No inventory items found.</p>:<>
+          <div className="im-desktop-table"><div className="im-table-wrap"><table className="im-table" style={{minWidth:900}}><thead><tr>{["PRODUCT / VARIANT","CATEGORY","AVAILABLE STOCK","STOCK UNIT","PURCHASE PRICE / UNIT","SELLING PRICE / UNIT","STATUS","ACTIONS"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{filtered.map(i=><tr key={i.inventory_item_id}><td><span className="im-primary-cell">{ownerName(i)}</span><span className="im-secondary">{variantName(i)}</span></td><td>{categoryById.get(itemProduct(i)?.category_id??"")??"—"}</td><td><b>{i.current_stock} {unitById.get(i.stock_unit_id)?.symbol??""}</b></td><td>{unitById.get(i.stock_unit_id)?.name??"—"}</td><td>{money(stockPrice(i)?.purchase_price)}</td><td>{money(stockPrice(i)?.selling_price)}</td><td><span className={`im-pill ${i.is_active&&Number(i.current_stock)>0?"ok":"out"}`}>{!i.is_active?"Inactive":Number(i.current_stock)===0?"Out of stock":"In stock"}</span></td><td>{actions(i)}</td></tr>)}</tbody></table></div></div>
+          <div className="im-mobile-cards">{filtered.map(i=><article className="im-card" key={i.inventory_item_id}><div className="im-card-top"><div><strong className="im-card-name">{ownerName(i)}</strong><p className="im-card-meta">{variantName(i)}</p></div><span className={`im-pill ${i.is_active&&Number(i.current_stock)>0?"ok":"out"}`}>{!i.is_active?"Inactive":Number(i.current_stock)===0?"Out of stock":"In stock"}</span></div><div className="im-stock-balance"><span>Available stock</span><strong>{i.current_stock} {unitById.get(i.stock_unit_id)?.symbol??""}</strong></div><div className="im-card-grid"><div><label>Purchase price</label><strong>{money(stockPrice(i)?.purchase_price)}</strong></div><div><label>Selling price</label><strong>{money(stockPrice(i)?.selling_price)}</strong></div></div>{actions(i)}</article>)}</div>
+        </>}
+      </section><p className="im-sub">Stock balances change through posted transactions. Stock valuation uses configured purchase prices, not historical cost.</p>
       {modal && (
         <div
           role="presentation"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setModal("");
+            if (event.target === event.currentTarget && !busy) setModal("");
           }}
           style={{
             position: "fixed",
@@ -367,7 +247,9 @@ export default function InventoryLivePage() {
           <section
             role="dialog"
             aria-modal="true"
-            style={{ background: "white", borderRadius: 12, padding: 22, width: "min(520px, 100%)" }}
+            className="live-inventory-modal"
+            aria-label={modal==="new"?"Create Inventory Item":modal==="prices"?"Edit stock unit prices":"Add item unit conversion"}
+            style={{ background: "white", borderRadius: 15, padding: 22, width: "min(520px, 100%)", maxHeight:"90dvh", overflow:"auto" }}
           >
             {modal === "new" ? (
               <>
@@ -442,7 +324,12 @@ export default function InventoryLivePage() {
                   {busy ? "Creating…" : "Create item"}
                 </button>
               </>
-            ) : (
+            ) : modal === "prices" ? (<>
+                <h2>Edit stock unit prices</h2><p className="im-sub">{unitItem?ownerName(unitItem):""}</p>
+                <label className="im-field">Purchase price<input style={input} type="number" min="0" step="any" value={buy} onChange={e=>setBuy(e.target.value)}/></label>
+                <label className="im-field">Selling price<input style={input} type="number" min="0" step="any" value={sell} onChange={e=>setSell(e.target.value)}/></label>
+                <button disabled={busy} onClick={()=>void saveUnitPrice()}>{busy?"Saving…":"Save prices"}</button>
+              </>) : (
               <>
                 <h2>Add item unit conversion</h2>
                 <label style={{ display: "block", margin: "12px 0" }}>
@@ -493,12 +380,13 @@ export default function InventoryLivePage() {
                 </button>
               </>
             )}
-            <button style={{ marginLeft: 10 }} onClick={() => setModal("")}>
+            {error&&<p role="alert" className="live-error">{error}</p>}
+            <button disabled={busy} style={{ marginLeft: 10 }} onClick={() => setModal("")}>
               Cancel
             </button>
           </section>
         </div>
       )}
-    </main>
+    </div>
   );
 }

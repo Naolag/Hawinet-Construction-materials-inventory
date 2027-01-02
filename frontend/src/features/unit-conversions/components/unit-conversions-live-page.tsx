@@ -166,7 +166,7 @@ export default function UnitConversionsLivePage() {
     }
   }
   return (
-    <main style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
+    <main className="demo-live-workspace" style={{ maxWidth: 1200, margin: "0 auto", color: "#1e293b" }}>
       <header
         style={{
           display: "flex",
@@ -181,7 +181,7 @@ export default function UnitConversionsLivePage() {
           <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Unit Conversions</h1>
           <p style={{ color: "#64748b" }}>Conversion factors and prices are stored per inventory item.</p>
         </div>
-        <button
+        <button className="live-primary"
           onClick={() => {
             setItemId("");
             setUnitId("");
