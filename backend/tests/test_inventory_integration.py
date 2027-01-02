@@ -44,6 +44,13 @@ async def scenario(url):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test/api/v1/"
         ) as client:
+            async with engine.begin() as db:
+                await db.execute(text("create schema hawinet_release"))
+            assert (await client.get("inventory/readiness")).json()["writes_paused"]
+            paused = await client.post("categories", json={"name": "Paused"})
+            assert paused.status_code == 503
+            async with engine.begin() as db:
+                await db.execute(text("drop schema hawinet_release"))
             await run_flows(client)
     finally:
         app.dependency_overrides.pop(require_manager, None)
@@ -293,3 +300,91 @@ async def run_flows(client):
     page = await call("GET", tx + "?offset=100")
     assert any(t["inventory_transaction_id"] == sid for t in page)
     assert Decimal((await call("GET", "inventory/summary"))["net"]) == 350
+
+    # Full reversals retain the original quantity snapshot, require a reason
+    # and preserve the original payment as an externally settled obligation.
+    full = await post(
+        submit, **command("SALE", 1, dz, 120, initial_payment={"amount": 50})
+    )
+    before = await stock()
+    full_id = full["inventory_transaction_id"]
+    reverse = f"{tx}/{full_id}/reverse"
+    await post(reverse, 422, request_id=str(uuid4()), reason="  ")
+    key = str(uuid4())
+    corr = await post(reverse, request_id=key, reason="Incorrect order")
+    assert corr["reverses_id"] == full_id and corr["posted_by"] == full["created_by"]
+    assert Decimal(corr["total"]) == 120 and await stock() == before + 12
+    assert (await post(reverse, request_id=key, reason="Incorrect order"))[
+        "inventory_transaction_id"
+    ] == corr["inventory_transaction_id"]
+    await post(reverse, 409, request_id=str(uuid4()), reason="Again")
+    await post(
+        f"{tx}/{corr['inventory_transaction_id']}/reverse",
+        409,
+        request_id=str(uuid4()),
+        reason="Again",
+    )
+    orig = await call("GET", f"{tx}/{full_id}")
+    assert (
+        Decimal(orig["refund_due"]) == 50
+        and orig["reversed_by_id"] == corr["inventory_transaction_id"]
+    )
+    assert orig["payments"][0]["recorded_by"] == orig["posted_by"]
+    await post(
+        f"{tx}/{sid}/reverse",
+        409,
+        request_id=str(uuid4()),
+        reason="Already partially returned",
+    )
+    adjust = await post(submit, **command("ADJUSTMENT_IN", 2, notes="Count correction"))
+    outcomes = await asyncio.gather(
+        *(
+            client.post(
+                f"{tx}/{adjust['inventory_transaction_id']}/reverse",
+                json={"request_id": str(uuid4()), "reason": "Duplicate count"},
+            )
+            for _ in range(2)
+        )
+    )
+    assert sorted(r.status_code for r in outcomes) == [201, 409] and await stock() == 25
+    assert Decimal((await call("GET", "inventory/summary"))["net"]) == 350
+    assert await call("GET", "inventory/readiness") == {
+        "schema": "20270102081750",
+        "writes_paused": False,
+    }
+    summary = await call("GET", "inventory/summary")
+    assert Decimal(summary["refund_due"]) == 61
+    assert Decimal(summary["receivable"]) == 60
+    assert Decimal(summary["supplier_returns"]) == 48
+
+    # A legacy inventory owner without attributes must be repaired before first use.
+    async with engine.begin() as db:
+        variant = await db.scalar(
+            text(
+                "insert into product_variants(product_id) values(:pid) returning product_variant_id"
+            ),
+            {"pid": other},
+        )
+        legacy_id = await db.scalar(
+            text(
+                "insert into inventory_items(product_variant_id,stock_unit_id) values(:v,:u) returning inventory_item_id"
+            ),
+            {"v": variant, "u": pc},
+        )
+        await db.execute(
+            text(
+                "insert into inventory_item_units(inventory_item_id,unit_id,can_purchase,can_sell) values(:id,:u,true,true)"
+            ),
+            {"id": legacy_id, "u": pc},
+        )
+    request = command("RECEIPT", 1)
+    request["items"][0]["inventory_item_id"] = str(legacy_id)
+    await post(submit, 409, **request)
+    await post(f"variants/{variant}/attributes", attribute_id=attr, value="52.5")
+    assert (await post(submit, **request))["status"] == "POSTED"
+    await post(
+        f"variants/{variant}/attributes",
+        409,
+        attribute_id=extra["attribute_id"],
+        value="grey",
+    )

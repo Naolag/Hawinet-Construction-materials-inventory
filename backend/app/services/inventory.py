@@ -113,6 +113,12 @@ class InventoryService:
     ) -> None:
         product_id = item.product_id
         if item.product_variant_id is not None:
+            await reject_if(
+                db,
+                "select not exists(select from variant_attributes where variant=:id)",
+                "Complete this variant in Products before recording stock movements.",
+                id=item.product_variant_id,
+            )
             result = await db.execute(
                 select(ProductVariant.product_id).where(
                     ProductVariant.product_variant_id == item.product_variant_id
@@ -479,6 +485,19 @@ class InventoryService:
         if not transactions:
             return []
         ids = [t.inventory_transaction_id for t in transactions]
+        corrections = dict(
+            (
+                await db.execute(
+                    select(
+                        InventoryTransaction.reverses_id,
+                        InventoryTransaction.inventory_transaction_id,
+                    ).where(
+                        InventoryTransaction.reverses_id.in_(ids),
+                        InventoryTransaction.status == "POSTED",
+                    )
+                )
+            ).all()
+        )
         by_transaction = defaultdict(list)
         payments = defaultdict(list)
         lines = await db.scalars(
@@ -516,12 +535,13 @@ class InventoryService:
                 by_transaction[t.inventory_transaction_id],
                 payments[t.inventory_transaction_id],
                 totals,
+                corrections.get(t.inventory_transaction_id),
             )
             for t in transactions
         ]
 
     @staticmethod
-    def _serialize(transaction, items, payments, totals):
+    def _serialize(transaction, items, payments, totals, reversed_by_id):
         total: Decimal | None
         if any(item.line_total is None for item in items):
             total = None
@@ -540,6 +560,12 @@ class InventoryService:
             else None
         )
         return InventoryTransactionResponse(
+            created_by=transaction.created_by,
+            posted_by=transaction.posted_by,
+            cancelled_at=transaction.cancelled_at,
+            cancelled_by=transaction.cancelled_by,
+            reverses_id=transaction.reverses_id,
+            reversed_by_id=reversed_by_id,
             inventory_transaction_id=transaction.inventory_transaction_id,
             transaction_type=transaction.transaction_type,
             transaction_date=transaction.transaction_date,
@@ -688,6 +714,68 @@ class InventoryService:
         await db.flush()
         await db.refresh(transaction)
         return await self._transaction_response(db, transaction)
+
+    async def reverse(self, db, source_id, reason):
+        # Lock only the correction key here. post_transaction takes stock and
+        # original-document locks in the same order as a normal partial return.
+        await db.execute(
+            text(
+                "select pg_advisory_xact_lock(hashtextextended(cast(:source as uuid)::text,1))"
+            ),
+            {"source": source_id},
+        )
+        source = await self.repository.get_transaction(db, source_id)
+        if source is None:
+            raise InventoryError(404, "Original document not found")
+        opposites = {
+            "SALE": "CUSTOMER_RETURN",
+            "RECEIPT": "SUPPLIER_RETURN",
+            "ADJUSTMENT_IN": "ADJUSTMENT_OUT",
+            "ADJUSTMENT_OUT": "ADJUSTMENT_IN",
+        }
+        if (
+            source.status != "POSTED"
+            or source.reverses_id
+            or source.transaction_type not in opposites
+        ):
+            raise InventoryError(
+                409,
+                "Only original posted sales, receipts and adjustments can be reversed",
+            )
+        if await db.scalar(
+            select(InventoryTransaction.inventory_transaction_id).where(
+                InventoryTransaction.reverses_id == source_id
+            )
+        ):
+            raise InventoryError(409, "A correction already exists for this document")
+        originals = await self.repository.get_transaction_items(db, source_id)
+        link_lines = source.transaction_type in {"SALE", "RECEIPT"}
+        reverse = InventoryTransaction(
+            transaction_type=opposites[source.transaction_type],
+            status="DRAFT",
+            created_by=db.info["actor"],
+            notes=reason,
+            reverses_id=source_id,
+            reference_number=f"REV-{source_id}",
+        )
+        db.add(reverse)
+        await db.flush()
+        for line in originals:
+            db.add(
+                InventoryTransactionItem(
+                    inventory_transaction_id=reverse.inventory_transaction_id,
+                    inventory_item_id=line.inventory_item_id,
+                    unit_id=line.unit_id,
+                    quantity=line.quantity,
+                    conversion_factor=line.conversion_factor,
+                    unit_price=line.unit_price,
+                    original_transaction_item_id=line.transaction_item_id
+                    if link_lines
+                    else None,
+                )
+            )
+        await db.flush()
+        return await self.post_transaction(db, reverse.inventory_transaction_id)
 
     async def post_transaction(
         self,

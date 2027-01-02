@@ -183,6 +183,7 @@ class TransactionPaymentCreate(BaseModel):
 class TransactionPaymentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    recorded_by: uuid.UUID | None
     payment_id: uuid.UUID
     inventory_transaction_id: uuid.UUID
     amount: Decimal
@@ -193,7 +194,19 @@ class TransactionPaymentResponse(BaseModel):
     created_at: datetime
 
 
+class ReverseTransaction(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: uuid.UUID
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class InventoryTransactionResponse(BaseModel):
+    created_by: uuid.UUID | None
+    posted_by: uuid.UUID | None
+    cancelled_by: uuid.UUID | None
+    cancelled_at: datetime | None
+    reverses_id: uuid.UUID | None
+    reversed_by_id: uuid.UUID | None
     inventory_transaction_id: uuid.UUID
     transaction_type: TransactionType
     transaction_date: datetime

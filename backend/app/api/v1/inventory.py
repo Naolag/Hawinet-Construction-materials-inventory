@@ -19,6 +19,7 @@ from app.schemas.inventory import (
     InventoryTransactionResponse,
     InventoryTransactionUpdate,
     RecordPayment,
+    ReverseTransaction,
     SubmitTransaction,
     TransactionPaymentResponse,
 )
@@ -191,6 +192,26 @@ async def cancel(
     await db.commit()
 
 
+@router.post(
+    "/transactions/{inventory_transaction_id}/reverse",
+    response_model=InventoryTransactionResponse,
+    status_code=201,
+)
+async def reverse_transaction(
+    inventory_transaction_id: uuid.UUID,
+    data: ReverseTransaction,
+    db: AsyncSession = Depends(get_db),
+):
+    resource = f"reverse:{inventory_transaction_id}"
+    previous = await replay_id(db, data, resource)
+    if previous:
+        return await service.get_transaction(db, previous)
+    result = await service.reverse(db, inventory_transaction_id, data.reason)
+    await remember(db, data, resource, result.inventory_transaction_id)
+    await db.commit()
+    return result
+
+
 @router.get("/summary")
 async def summary(db: AsyncSession = Depends(get_db)):
     row = (
@@ -201,8 +222,25 @@ async def summary(db: AsyncSession = Depends(get_db)):
           select t.inventory_transaction_id, t.transaction_type, coalesce(sum(i.line_total),0) amount
           from inventory_transactions t join inventory_transaction_items i using(inventory_transaction_id)
           where t.status='POSTED' group by t.inventory_transaction_id
+        ), payments as (
+          select inventory_transaction_id, sum(amount) paid
+          from inventory_transaction_payments group by inventory_transaction_id
+        ), credits as (
+          select s.inventory_transaction_id, sum(r.line_total) credit
+          from inventory_transaction_items r join inventory_transactions t using(inventory_transaction_id)
+          join inventory_transaction_items s on s.transaction_item_id=r.original_transaction_item_id
+          where t.status='POSTED' and t.transaction_type='CUSTOMER_RETURN'
+          group by s.inventory_transaction_id
+        ), balances as (
+          select amount-coalesce(paid,0)-coalesce(credit,0) due from documents
+          left join payments using(inventory_transaction_id)
+          left join credits using(inventory_transaction_id)
+          where transaction_type='SALE'
         )
         select count(*) posted,
+          (select coalesce(sum(greatest(due,0)),0)::text from balances) receivable,
+          (select coalesce(sum(greatest(-due,0)),0)::text from balances) refund_due,
+          coalesce(sum(amount) filter(where transaction_type='SUPPLIER_RETURN'),0)::text supplier_returns,
           coalesce(sum(amount) filter(where transaction_type='SALE'),0)::text gross,
           coalesce(sum(amount) filter(where transaction_type='CUSTOMER_RETURN'),0)::text credits,
           coalesce(sum(case when transaction_type='SALE' then amount
@@ -329,3 +367,37 @@ async def variant_labels(db: AsyncSession = Depends(get_db)):
     """)
     )
     return [dict(row) for row in result.mappings()]
+
+
+@router.get("/readiness")
+async def inventory_readiness(db: AsyncSession = Depends(get_db)):
+    """Manager-only read probe for the paired release. No test records are inserted."""
+    row = (
+        (
+            await db.execute(
+                text("""
+        select to_regnamespace('hawinet_release') is not null as paused,
+            to_regclass('public.inventory_commands') is not null and
+            exists(select from pg_attribute where attrelid='public.inventory_transactions'::regclass
+                and attname='reverses_id' and not attisdropped) and
+            not exists(
+              select from (values ('inventory_commands'),('inventory_transactions'),('inventory_transaction_items'),
+                     ('inventory_transaction_payments')) as t(name)
+              where to_regclass('public.'||name) is null
+                or not has_table_privilege(current_user,to_regclass('public.'||name),'SELECT')
+                or not has_table_privilege(current_user,to_regclass('public.'||name),'INSERT')
+                or (name in ('inventory_transactions','inventory_transaction_items') and
+                    not has_table_privilege(current_user,to_regclass('public.'||name),'UPDATE'))
+                or (name='inventory_transaction_items' and
+                    not has_table_privilege(current_user,to_regclass('public.'||name),'DELETE'))
+                or row_security_active(to_regclass('public.'||name))
+            ) and has_table_privilege(current_user,'public.inventory_stock_balances','SELECT') as compatible
+    """)
+            )
+        )
+        .mappings()
+        .one()
+    )
+    if not row["compatible"]:
+        raise HTTPException(503, "Database release or API permissions are incomplete")
+    return {"schema": "20270102081750", "writes_paused": row["paused"]}

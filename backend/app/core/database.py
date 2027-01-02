@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -37,6 +37,13 @@ async def get_db(request: Request, manager: dict = Depends(require_manager)):
         # such as assigning attributes while another manager changes category.
         path = request.url.path
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            if await session.scalar(
+                text("select to_regnamespace('hawinet_release') is not null")
+            ):
+                raise HTTPException(
+                    503,
+                    "Maintenance in progress. No changes were saved. Refresh later.",
+                )
             if "/inventory/transactions" in path or path.endswith("/inventory/submit"):
                 await session.execute(
                     text("select pg_advisory_xact_lock_shared(86991320)")

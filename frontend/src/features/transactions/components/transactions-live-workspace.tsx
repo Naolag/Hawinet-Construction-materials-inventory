@@ -5,6 +5,7 @@ import { backendApi, submitOnce } from "@/lib/supabase/backend-api";
 
 type TxType = "RECEIPT" | "SALE" | "CUSTOMER_RETURN" | "SUPPLIER_RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT";
 type TxLine = {
+  stock_quantity: string;
   returnable_stock: string | null;
   transaction_item_id: string;
   inventory_item_id: string;
@@ -13,8 +14,21 @@ type TxLine = {
   unit_price: string | null;
   original_transaction_item_id: string | null;
 };
-type Payment = { payment_id: string; amount: string; payment_method: string | null; payment_date: string };
+type Payment = {
+  recorded_by: string | null;
+  payment_id: string;
+  amount: string;
+  payment_method: string | null;
+  payment_date: string;
+};
 type Transaction = {
+  created_by: string | null;
+  posted_by: string | null;
+  posted_at: string | null;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
+  reverses_id: string | null;
+  reversed_by_id: string | null;
   inventory_transaction_id: string;
   transaction_type: TxType;
   transaction_date: string;
@@ -93,6 +107,8 @@ export default function TransactionsLiveWorkspace() {
   ]);
   const [payment, setPayment] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("Cash");
+  const [details, setDetails] = useState<Transaction | null>(null);
+  const [reason, setReason] = useState("");
   const [editing, setEditing] = useState("");
   const isReturn = type === "CUSTOMER_RETURN" || type === "SUPPLIER_RETURN";
   const [draftOpen, setDraftOpen] = useState(false);
@@ -146,6 +162,9 @@ export default function TransactionsLiveWorkspace() {
       variants.find((variant) => variant.product_variant_id === item.product_variant_id)?.product_id;
     return `${productById.get(productId ?? "") ?? "Product"}${item.product_variant_id ? ` · ${variants.find((v) => v.product_variant_id === item.product_variant_id)?.label ?? item.product_variant_id.slice(0, 8)}` : ""}`;
   };
+  const incomplete = (item: InventoryItem) =>
+    !!item.product_variant_id &&
+    !variants.find((v) => v.product_variant_id === item.product_variant_id)?.label;
   const origins = rows.filter(
     (row) =>
       row.status === "POSTED" &&
@@ -276,6 +295,30 @@ export default function TransactionsLiveWorkspace() {
       setBusy(false);
     }
   }
+  async function reverse(row: Transaction) {
+    if (!reason.trim() || busy) return;
+    if (
+      !window.confirm(
+        "Post a full correction for " +
+          (row.reference_number || row.inventory_transaction_id) +
+          "? This changes stock. No money will be transferred.",
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      await submitOnce("/inventory/transactions/" + row.inventory_transaction_id + "/reverse", {
+        reason: reason.trim(),
+      });
+      setDetails(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not post correction.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function addPayment(row: Transaction) {
     const balance = Number(row.balance_due ?? 0);
     const amount = window.prompt(`Payment amount (balance due: ${balance.toFixed(2)})`);
@@ -315,13 +358,19 @@ export default function TransactionsLiveWorkspace() {
       >
         <div>
           <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>Transactions</h1>
-          <p style={{ color: "#64748b" }}>Drafts and posted stock changes are saved by the backend.</p>
+          <p style={{ color: "#64748b" }}>Open a document to review its history or correct a posting.</p>
         </div>
         <button onClick={openNew}>New Transaction</button>
       </header>
       {error && (
         <p role="alert" style={{ color: "#991b1b", background: "#fef2f2", padding: 12 }}>
           {error}
+        </p>
+      )}
+      {items.some(incomplete) && (
+        <p role="status">
+          Some variants need attributes. Complete them in <a href="/products">Products</a> and check their
+          stock units before trading.
         </p>
       )}
       <input
@@ -378,6 +427,16 @@ export default function TransactionsLiveWorkspace() {
                     {row.status === "VOID" ? "Cancelled" : row.status}
                   </td>
                   <td style={{ padding: 12, borderBottom: "1px solid #f1f5f9", whiteSpace: "nowrap" }}>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setError("");
+                        setReason("");
+                        setDetails(row);
+                      }}
+                    >
+                      Details
+                    </button>
                     {row.status === "DRAFT" && (
                       <>
                         <button disabled={busy} onClick={() => editDraft(row)}>
@@ -409,9 +468,119 @@ export default function TransactionsLiveWorkspace() {
         )}
       </section>
       <p style={{ color: "#64748b", fontSize: 12 }}>
-        Posted transactions cannot be voided in this app because the backend has no authorized stock reversal
-        operation.
+        Refunds and supplier settlements are handled outside Hawinet. Balances exclude those external
+        payments.
       </p>
+      {details && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            display: "grid",
+            placeItems: "center",
+            background: "#0f172a66",
+            padding: 14,
+            zIndex: 1000,
+          }}
+        >
+          <section
+            role="dialog"
+            aria-label="Document details"
+            aria-modal="true"
+            style={{
+              width: "min(680px,100%)",
+              maxHeight: "90vh",
+              overflow: "auto",
+              background: "white",
+              padding: 22,
+              borderRadius: 12,
+              overflowWrap: "anywhere",
+            }}
+          >
+            <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h2>
+                {types.find((t) => t.value === details.transaction_type)?.label} ·{" "}
+                {details.reference_number || details.inventory_transaction_id.slice(0, 8)}
+              </h2>
+              <button disabled={busy} onClick={() => setDetails(null)}>
+                Close
+              </button>
+            </header>
+            <small>{details.inventory_transaction_id}</small>
+            {details.reverses_id && <p>Corrects {details.reverses_id}</p>}
+            {details.reversed_by_id && <p>Reversed by {details.reversed_by_id}</p>}
+            {details.notes && <p>{details.notes}</p>}
+            <h3>Items</h3>
+            {details.items.map((line) => {
+              const item = items.find((i) => i.inventory_item_id === line.inventory_item_id);
+              return (
+                <p key={line.transaction_item_id}>
+                  {item ? itemName(item) : line.inventory_item_id} · {line.quantity}{" "}
+                  {unitById.get(line.unit_id) ?? line.unit_id}
+                  {line.unit_price !== null ? " × ETB " + line.unit_price : ""}
+                </p>
+              );
+            })}
+            <h3>History</h3>
+            <p>
+              Created {new Date(details.transaction_date).toLocaleString()} ·{" "}
+              {details.created_by ?? "Legacy record"}
+            </p>
+            {details.posted_at && (
+              <p>
+                Posted {new Date(details.posted_at).toLocaleString()} · {details.posted_by ?? "Legacy record"}
+              </p>
+            )}
+            {details.cancelled_at && (
+              <p>
+                Cancelled {new Date(details.cancelled_at).toLocaleString()} · {details.cancelled_by}
+              </p>
+            )}
+            {details.payments.map((payment) => (
+              <p key={payment.payment_id}>
+                Paid ETB {payment.amount} · {payment.payment_method} ·{" "}
+                {new Date(payment.payment_date).toLocaleString()} · {payment.recorded_by ?? "Legacy record"}
+              </p>
+            ))}
+            {details.status === "POSTED" &&
+              !details.reverses_id &&
+              !details.reversed_by_id &&
+              !details.transaction_type.endsWith("_RETURN") &&
+              details.items.every(
+                (l) => l.returnable_stock === null || l.returnable_stock === l.stock_quantity,
+              ) && (
+                <div style={{ borderTop: "1px solid #cbd5e1", marginTop: 16, paddingTop: 12 }}>
+                  <h3>Reverse full document</h3>
+                  <p>
+                    Posts the opposite stock movement and keeps the original. Any refund must be handled
+                    separately.
+                  </p>
+                  <label>
+                    Reason for correction
+                    <input
+                      style={field}
+                      maxLength={500}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    style={{ marginTop: 12 }}
+                    disabled={busy || !reason.trim()}
+                    onClick={() => void reverse(details)}
+                  >
+                    Post correction
+                  </button>
+                </div>
+              )}
+            {error && (
+              <p role="alert" style={{ color: "#991b1b" }}>
+                {error}
+              </p>
+            )}
+          </section>
+        </div>
+      )}
       {draftOpen && (
         <div
           role="presentation"
@@ -516,7 +685,11 @@ export default function TransactionsLiveWorkspace() {
                       {items
                         .filter((item) => item.is_active)
                         .map((item) => (
-                          <option key={item.inventory_item_id} value={item.inventory_item_id}>
+                          <option
+                            disabled={incomplete(item)}
+                            key={item.inventory_item_id}
+                            value={item.inventory_item_id}
+                          >
                             {itemName(item)} · stock {item.current_stock}
                           </option>
                         ))}

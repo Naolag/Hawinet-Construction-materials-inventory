@@ -14,7 +14,15 @@ type InventoryItem = {
   is_active: boolean;
   current_stock: string;
 };
-type Summary = { posted: number; gross: string; credits: string; net: string };
+type Summary = {
+  receivable: string;
+  refund_due: string;
+  supplier_returns: string;
+  posted: number;
+  gross: string;
+  credits: string;
+  net: string;
+};
 type Unit = { unit_id: string; symbol: string };
 export default function LiveBusinessOverview({ report = false }: { report?: boolean }) {
   const [items, setItems] = useState<InventoryItem[]>([]);
@@ -76,7 +84,10 @@ export default function LiveBusinessOverview({ report = false }: { report?: bool
       >
         <div>
           <h1 style={{ fontSize: 28, fontWeight: 500, margin: 0 }}>{title}</h1>
-          <p style={{ color: "#64748b" }}>All posted transactions · Current stock by unit</p>
+          <p style={{ color: "#64748b" }}>
+            All posted transactions · Current stock by unit. Refund and supplier settlements are tracked
+            outside Hawinet.
+          </p>
         </div>
         <button onClick={() => void load()}>Refresh</button>
       </header>
@@ -100,6 +111,9 @@ export default function LiveBusinessOverview({ report = false }: { report?: bool
               ["Gross sales", summary ? "ETB " + summary.gross : "—"],
               ["Customer returns", summary ? "ETB " + summary.credits : "—"],
               ["Net sales", summary ? "ETB " + summary.net : "—"],
+              ["Sale balances due", summary ? "ETB " + summary.receivable : "—"],
+              ["Refunds before outside settlement", summary ? "ETB " + summary.refund_due : "—"],
+              ["Priced supplier returns", summary ? "ETB " + summary.supplier_returns : "—"],
             ].map(([label, value]) => (
               <article
                 key={String(label)}

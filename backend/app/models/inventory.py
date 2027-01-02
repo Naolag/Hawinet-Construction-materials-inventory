@@ -121,6 +121,9 @@ class InventoryItemUnit(Base):
 
 class InventoryTransaction(Base):
     __tablename__ = "inventory_transactions"
+    reverses_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inventory_transactions.inventory_transaction_id"), unique=True
+    )
     created_by: Mapped[uuid.UUID | None]
     posted_by: Mapped[uuid.UUID | None]
     cancelled_by: Mapped[uuid.UUID | None]
